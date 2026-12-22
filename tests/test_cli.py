@@ -626,6 +626,42 @@ class StopHiddenDaemonTests(unittest.TestCase):
 
 
 
+class InstallTests(unittest.TestCase):
+    def install(self, statuses):
+        """`gpuq install`, with Task Scheduler left out and these answers to whether a daemon runs."""
+        answers = iter(statuses)
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(cli.subprocess, "run", return_value=done), \
+                mock.patch.object(cli, "read_status", lambda: next(answers, statuses[-1])), \
+                mock.patch.object(cli, "START_WAIT_SECONDS", 1), \
+                mock.patch("sys.stdout", io.StringIO()) as out, mock.patch("sys.stderr", io.StringIO()) as err:
+            return cli.cmd_install(argparse.Namespace(), None), out.getvalue(), err.getvalue()
+
+    def test_it_says_started_only_once_the_daemon_is_up(self):
+        code, out, err = self.install([None, None, None, {"pid": 1}])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Started the daemon", out)
+
+    def test_an_install_in_another_apps_private_folder_is_pointed_out(self):
+        local = r"C:\Users\Ann\AppData\Local"
+        venv = r"pipx\pipx\venvs\gpuq-cli"
+        private = rf"{local}\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\{venv}"
+        self.assertEqual(cli.private_app_of(private), "Claude")
+        self.assertIsNone(cli.private_app_of(rf"{local}\{venv}"))
+        self.assertIsNone(cli.private_app_of(
+            rf"{local}\Packages\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\LocalCache\Local\{venv}"))
+        for prefix, warned in ((private, True), (sys.prefix, False)):
+            with mock.patch.object(cli.sys, "prefix", prefix):
+                code, out, err = self.install([{"pid": 1}])
+            self.assertEqual((code, "PowerShell" in err), (0, warned))
+
+    def test_a_daemon_that_does_not_start_is_reported(self):
+        code, out, err = self.install([None])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Started the daemon", out)
+        self.assertIn("daemon.log", err)
+
+
 class VersionTests(unittest.TestCase):
     def test_both_commands_print_the_packages_version(self):
         from gpuq import __version__, gpu_run

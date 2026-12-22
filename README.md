@@ -44,7 +44,12 @@ I built gpuq for my own PC and use it every day. If something breaks for you,
   py -m pipx ensurepath
   ```
 
-  Then open a new terminal, so that it finds `pipx`.
+  Then open a new terminal, or write `py -m pipx` for `pipx` in this one.
+
+**Using the Claude desktop app?** Run every `pipx` command here in a PowerShell
+window of your own, not through Claude. Windows gives the app a private copy of
+`AppData`, and pipx installs there: `pipx` would then not work in your terminal,
+and gpuq would be lost with the app. Claude can do all the rest.
 
 ## Quick start
 
@@ -56,7 +61,7 @@ Set up gpuq on this PC. It is a queue for GPU jobs, so that you, other agents an
 
 Read https://raw.githubusercontent.com/BenDLH/gpuq/main/README.md and follow the sections named here:
 
-1. Check "Requirements". Install pipx if only that is missing. If anything else is, stop and tell me.
+1. Check "Requirements", and whether its note on the Claude desktop app applies to you. Install pipx if only that is missing. If anything else is, stop and tell me.
 2. Ask me whether I use ComfyUI, or keep a local model loaded (Ollama, LM Studio, llama.cpp). If I do, set gpuq up for it as "Arbiters" says.
 3. Follow "Install by hand", with its test job. Before `gpuq install`, tell me what it does and wait for my OK. If anything goes wrong, see "Troubleshooting".
 4. Add the "Rules for agents" to your own instructions, word for word, as it says there. Show me the change first.
@@ -67,16 +72,21 @@ Read https://raw.githubusercontent.com/BenDLH/gpuq/main/README.md and follow the
 
 ```
 pipx install gpuq-cli
+```
+
+The package is `gpuq-cli`, as the name `gpuq` was taken on PyPI. Next, start gpuq
+in the background (its daemon), now and at every logon, with an icon added to the
+system tray. This registers a Windows logon task, which `gpuq uninstall` removes
+([more](#what-gpuq-install-does)):
+
+```
 gpuq install
 ```
 
-The package is `gpuq-cli`, as the name `gpuq` was taken on PyPI. The second line
-starts gpuq in the background (its daemon), now and
-[at every logon](#what-gpuq-install-does), with an icon added to the system
-tray. To test it, give it a first job:
+To test it, give it a first job:
 
 ```
-gpuq add --label hello -- nvidia-smi
+gpuq add --label hello --estimate 1m -- nvidia-smi
 ```
 
 It prints the job's id. A few seconds later `gpuq list --all` shows how it
@@ -96,8 +106,8 @@ Something not working? See [Troubleshooting](#troubleshooting).
 
 An agent needs these rules in the instructions it reads in every project:
 `~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex. Add them
-below what is already there, or in place of an older section on gpuq. If you run
-gpuq as `py -m gpuq`, write that in them too.
+below what is already there, or in place of an older section on gpuq, and create
+the file if there is none. If you run gpuq as `py -m gpuq`, write that in them too.
 
 ```markdown
 # GPU work
@@ -328,7 +338,8 @@ what goes ahead of its own jobs. There are four:
 | `image-studio` | For the companion app of Image Studio, my own image generation platform, which can hand the card over when asked. You only need it if you run that app, but it shows how a program can [make room for gpuq](https://github.com/BenDLH/gpuq/blob/main/docs/arbiters.md). gpuq asks the companion for the card, which pauses its image jobs and stops its inference container before granting it. Its queued platform jobs go first. With no companion running, the card's memory decides, as with `nvidia-smi`. |
 | `none` | The card always counts as free: the queue, conditions and estimates without watching the GPU. |
 
-To change it, create the file `%USERPROFILE%\.gpuq\config.json`. **For ComfyUI**,
+To change it, create the file `%USERPROFILE%\.gpuq\config.json`, and its folder
+if you haven't run gpuq yet. `gpuq status` says whether it works. **For ComfyUI**,
 together with anything else that uses the card:
 
 ```json
@@ -345,7 +356,9 @@ so give it the address:
 {"arbiter": ["comfyui", "nvidia-smi"], "comfyui": {"url": "http://127.0.0.1:8000"}}
 ```
 
-Or keep the default, and change how much memory may be in use:
+**If you keep a local model loaded** (Ollama, LM Studio, llama.cpp), set how much
+memory may be in use to more than the model holds, if your jobs fit beside it.
+`nvidia-smi` shows what it holds:
 
 ```json
 {"free_below_mib": 6000}

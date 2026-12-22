@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,8 @@ EXIT_CANCELLED = 3
 EXIT_INTERRUPTED = 4
 # How long `gpuq cancel --kill` waits to see the job end.
 KILL_WAIT_SECONDS = 30
+# How long `gpuq install` waits for the daemon it started to be up.
+START_WAIT_SECONDS = 30
 # How long `gpuq uninstall` waits for a daemon it asked to stop. It may be
 # asking nvidia-smi or ComfyUI something just then.
 QUIT_WAIT_SECONDS = 15
@@ -447,6 +450,43 @@ def _task_xml(user: str, pythonw: str) -> str:
 """
 
 
+def private_app_of(folder: str) -> str | None:
+    """The Store-packaged app whose private copy of AppData this folder is in, or None.
+
+    A program started from such an app, like the shells of the Claude desktop
+    app, has the new folders it makes in AppData put there, which is where
+    pipx installs. Python from the Microsoft Store keeps its own packages
+    there too, and those are no other app's.
+    """
+    found = re.search(r"\\AppData\\Local\\Packages\\([^\\]+)\\LocalCache\\", folder, re.IGNORECASE)
+    if found is None or found[1].lower().startswith("pythonsoftwarefoundation."):
+        return None
+    return found[1].split("_")[0]
+
+
+def _warn_of_private_install() -> None:
+    app = private_app_of(os.path.realpath(sys.prefix))
+    if app is None:
+        return
+    print(f"""
+gpuq works, but it is installed in the private folder of the app you installed it
+from ({app}). `pipx upgrade gpuq-cli` won't work in a normal terminal, and if
+that app is removed, gpuq goes with it. To move it, run this here:
+
+    gpuq uninstall
+    py -m pipx uninstall gpuq-cli
+    py -m pip uninstall -y pipx
+
+and then this in a PowerShell window you open yourself:
+
+    py -m pip install --user pipx
+    py -m pipx ensurepath
+    py -m pipx install gpuq-cli
+    & "$HOME\\.local\\bin\\gpuq.exe" install
+
+The queue, its history and your settings stay.""", file=sys.stderr)
+
+
 def cmd_install(args: argparse.Namespace, store: Store) -> int:
     user = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
     handle, path = tempfile.mkstemp(suffix=".xml")
@@ -465,7 +505,16 @@ def cmd_install(args: argparse.Namespace, store: Store) -> int:
     print(f"Registered the {TASK_NAME} logon task for {user}: \"{_pythonw()}\" -m gpuq serve")
     if read_status() is None:
         subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], capture_output=True, text=True)
-        print("Started the daemon. Try it: gpuq add --label hello -- nvidia-smi")
+        # Until it is up, `gpuq add` would say that no daemon is running.
+        deadline = time.time() + START_WAIT_SECONDS
+        while read_status() is None:
+            if time.time() > deadline:
+                print(f"The daemon has not started within {START_WAIT_SECONDS} seconds. See what "
+                      f"{gpuq_home() / 'daemon.log'} says, or run `gpuq serve` to see it start.", file=sys.stderr)
+                return 1
+            time.sleep(0.2)
+        print("Started the daemon. Try it: gpuq add --label hello --estimate 1m -- nvidia-smi")
+    _warn_of_private_install()
     return 0
 
 
