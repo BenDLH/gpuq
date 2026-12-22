@@ -12,9 +12,9 @@ from unittest import mock
 import gpuq
 from gpuq.devices import Devices
 from gpuq.store import PAUSED_REASON, SHORTEST, Store
-from gpuq.ui import UI_FILENAME, Server, open_ui, start_in_daemon, stop_in_daemon, ui_token
+from gpuq.ui import UI_FILENAME, Server, open_ui, start_in_daemon, stop_in_daemon
 
-TOKEN = "test-token"
+TAILNET = "pc.tailnet.ts.net:8443"
 FREE = json.dumps({"when": ["free"]})
 
 
@@ -26,7 +26,7 @@ class UiTests(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"GPUQ_ARBITER": "none"})
         self.env.start()
         self.store = Store(home)
-        self.server = Server(self.store, home, TOKEN)
+        self.server = Server(self.store, home)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.port = self.server.server_address[1]
@@ -37,9 +37,9 @@ class UiTests(unittest.TestCase):
         self.env.stop()
         self.folder.cleanup()
 
-    def request(self, method, path, *, token=TOKEN, host=None, origin="same", body=None):
+    def request(self, method, path, *, token=None, host=None, origin="same", body=None, extra=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        headers = {"Host": host or f"127.0.0.1:{self.port}"}
+        headers = {"Host": host or f"127.0.0.1:{self.port}", **(extra or {})}
         if token is not None:
             headers["X-Gpuq-Token"] = token
         if origin == "same":
@@ -55,14 +55,33 @@ class UiTests(unittest.TestCase):
     def add(self, label):
         return self.store.add(label=label, command=["python", "-c", "pass"], cwd=self.folder.name)
 
-    def test_serves_the_page_without_the_token(self):
-        status, body = self.request("GET", "/", token=None)
+    def test_serves_the_page(self):
+        status, body = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b"<title>gpuq</title>", body)
 
-    def test_refuses_the_api_without_the_token(self):
-        self.assertEqual(self.request("GET", "/api/state", token=None)[0], 403)
-        self.assertEqual(self.request("GET", "/api/state", token="guess")[0], 403)
+    def test_this_machine_needs_no_key(self):
+        job = self.add("job")
+        self.assertEqual(self.request("GET", "/api/state")[0], 200)
+        self.assertEqual(self.request("GET", "/api/state", origin=None)[0], 200)
+        self.assertEqual(self.request("POST", f"/api/jobs/{job.id}/pause")[0], 200)
+        # A key the browser kept from before is no hindrance.
+        self.assertEqual(self.request("GET", "/api/state", token="old")[0], 200)
+
+    def test_a_request_through_a_proxy_needs_a_key_even_when_it_claims_this_machine_s_address(self):
+        # Tailscale Serve passes on whatever Host the client sent, and adds the X-Forwarded headers.
+        job = self.add("job")
+        for extra in ({"X-Forwarded-For": "100.64.0.9"}, {"x-forwarded-host": "127.0.0.1"},
+                      {"Forwarded": "for=100.64.0.9"}, {"X-Real-IP": "100.64.0.9"}, {"Via": "1.1 proxy"},
+                      {"Tailscale-User-Login": "someone@example.com"}):
+            for token in (None, "guess"):
+                self.assertEqual(self.request("GET", "/api/state", token=token, extra=extra)[0], 403, extra)
+                self.assertEqual(self.request("GET", f"/api/jobs/{job.id}/log", token=token, extra=extra)[0], 403)
+                self.assertEqual(self.request("POST", f"/api/jobs/{job.id}/cancel", token=token, extra=extra)[0], 403)
+                self.assertEqual(self.request("POST", "/api/devices/code", token=token, extra=extra)[0], 403)
+        self.assertEqual(self.store.get(job.id).state, "queued")
+        key = self.pair()["key"]
+        self.assertEqual(self.request("GET", "/api/state", token=key, extra={"X-Forwarded-For": "100.64.0.9"})[0], 200)
 
     def test_refuses_another_host(self):
         # A rebound DNS name pointing here still names itself as the Host.
@@ -78,8 +97,6 @@ class UiTests(unittest.TestCase):
             path = f"/api/jobs/{job.id}/{action}"
             self.assertEqual(self.request("POST", path, origin="https://evil.example")[0], 403)
             self.assertEqual(self.request("POST", path, origin=None)[0], 403)
-            self.assertEqual(self.request("POST", path, token="guess")[0], 403)
-            self.assertEqual(self.request("POST", path, token=None)[0], 403)
         self.assertEqual(self.store.get(job.id).state, "queued")
 
     def pair(self, host=None, origin="same", name="phone"):
@@ -117,12 +134,15 @@ class UiTests(unittest.TestCase):
                                       origin=f"https://{tailnet}")[0], 403)
         self.assertEqual(self.store.get(job.id).state, "queued")
 
-    def test_this_machine_s_key_works_only_at_127_0_0_1(self):
-        tailnet = "pc.tailnet.ts.net:8443"
-        (Path(self.folder.name) / "ui_hosts").write_text(tailnet, encoding="utf-8")
-        self.assertEqual(self.request("GET", "/api/state")[0], 200)
-        # A copy of it that leaked opens nothing from another device.
-        self.assertEqual(self.request("GET", "/api/state", host=tailnet)[0], 403)
+    def test_another_address_needs_a_key(self):
+        job = self.add("job")
+        (Path(self.folder.name) / "ui_hosts").write_text(TAILNET, encoding="utf-8")
+        for token in (None, "guess"):
+            self.assertEqual(self.request("GET", "/api/state", host=TAILNET, token=token)[0], 403)
+            for host in (TAILNET, None):
+                self.assertEqual(self.request("POST", f"/api/jobs/{job.id}/pause", host=host, token=token,
+                                              origin=f"https://{TAILNET}")[0], 403)
+        self.assertEqual(self.store.get(job.id).state, "queued")
 
     def test_a_device_pairs_with_a_code_and_can_be_revoked(self):
         # No key needed to pair, but the code, the Host and the Origin all are.
@@ -142,20 +162,22 @@ class UiTests(unittest.TestCase):
         key, device_id = paired["key"], paired["device"]["id"]
         self.assertEqual(self.request("POST", "/api/pair", token=None, body=pairing)[0], 403)
 
-        listing = json.loads(self.request("GET", "/api/devices", token=key)[1])
+        (Path(self.folder.name) / "ui_hosts").write_text(TAILNET, encoding="utf-8")
+        there = {"host": TAILNET, "origin": f"https://{TAILNET}", "token": key}
+        listing = json.loads(self.request("GET", "/api/devices", **there)[1])
         self.assertEqual(listing["you"], device_id)
         self.assertEqual([device["name"] for device in listing["devices"]], ["Pixel"])
         self.assertEqual(json.loads(self.request("GET", "/api/devices")[1])["you"], "this-machine")
 
         # A paired device can make the next code, and revoke.
-        self.assertEqual(self.request("POST", "/api/devices/code", origin=None, token=key)[0], 403)
-        status, body = self.request("POST", "/api/devices/code", token=key)
+        self.assertEqual(self.request("POST", "/api/devices/code", **{**there, "origin": None})[0], 403)
+        status, body = self.request("POST", "/api/devices/code", **there)
         self.assertEqual(status, 200)
         self.assertRegex(json.loads(body)["code"], r"^\d{6}$")
         self.assertEqual(self.request("POST", f"/api/devices/{device_id}/revoke", origin=None)[0], 403)
         self.assertEqual(self.request("POST", f"/api/devices/{device_id}/revoke")[0], 200)
         self.assertEqual(self.request("POST", f"/api/devices/{device_id}/revoke")[0], 404)
-        self.assertEqual(self.request("GET", "/api/state", token=key)[0], 403)
+        self.assertEqual(self.request("GET", "/api/state", **there)[0], 403)
 
     def test_the_page_pairs_a_browser_that_has_no_working_key(self):
         page = self.request("GET", "/", token=None)[1].decode("utf-8")
@@ -355,12 +377,10 @@ class UiTests(unittest.TestCase):
         self.assertIn("slideQueuedRows(before);", page)
         self.assertIn('matchMedia("(prefers-reduced-motion: reduce)")', page)
 
-    def test_the_page_remembers_its_key_through_a_reload(self):
-        page = self.request("GET", "/", token=None)[1].decode("utf-8")
-        # The key leaves the address as the page loads, so a reload has only what was kept.
-        self.assertIn('history.replaceState(null, "", location.pathname)', page)
-        self.assertIn('localStorage.setItem("gpuq-key", given)', page)
-        self.assertIn('given || localStorage.getItem("gpuq-key")', page)
+    def test_the_page_keeps_a_paired_device_s_key_and_takes_none_from_the_address(self):
+        page = self.request("GET", "/")[1].decode("utf-8")
+        self.assertIn('localStorage.getItem("gpuq-key")', page)
+        self.assertNotIn("location.hash", page)
 
     def test_reads_a_log_from_an_offset(self):
         job = self.add("job")
@@ -383,7 +403,7 @@ class UiTests(unittest.TestCase):
 
     def test_takes_another_port_when_the_fixed_one_is_in_use(self):
         taken = self.port
-        other = Server(self.store, Path(self.folder.name), TOKEN, port=taken)
+        other = Server(self.store, Path(self.folder.name), port=taken)
         try:
             self.assertNotEqual(other.server_address[1], taken)
         finally:
@@ -395,7 +415,7 @@ class UiTests(unittest.TestCase):
 
 
 
-class KeyAndDaemonTests(unittest.TestCase):
+class OpeningTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.home = Path(self.folder.name)
@@ -405,7 +425,7 @@ class KeyAndDaemonTests(unittest.TestCase):
 
     def test_the_server_it_starts_runs_this_same_code_from_any_folder(self):
         with mock.patch.dict(os.environ, {"GPUQ_HOME": str(self.home)}), \
-                mock.patch("gpuq.ui.running_ui", side_effect=[None, "http://127.0.0.1:1/#key"]), \
+                mock.patch("gpuq.ui.running_ui", side_effect=[None, "http://127.0.0.1:1/"]), \
                 mock.patch("gpuq.ui.subprocess.Popen") as popen, \
                 mock.patch("gpuq.ui.webbrowser.open") as browser, \
                 mock.patch("gpuq.ui.time.sleep"), \
@@ -413,12 +433,7 @@ class KeyAndDaemonTests(unittest.TestCase):
             self.assertEqual(open_ui(foreground=False), 0)
         self.assertEqual(popen.call_args.args[0][1:], ["-m", "gpuq", "ui", "--serve"])
         self.assertEqual(Path(popen.call_args.kwargs["cwd"]), Path(gpuq.__file__).resolve().parent.parent)
-        browser.assert_called_once_with("http://127.0.0.1:1/#key")
-
-    def test_the_key_is_made_once_and_kept(self):
-        first = ui_token(self.home)
-        self.assertTrue(first)
-        self.assertEqual(ui_token(self.home), first)
+        browser.assert_called_once_with("http://127.0.0.1:1/")
 
     def test_the_daemon_serves_the_page_and_records_where(self):
         store = Store(self.home)
@@ -427,10 +442,9 @@ class KeyAndDaemonTests(unittest.TestCase):
         try:
             info = json.loads((self.home / UI_FILENAME).read_text())
             self.assertEqual(info["pid"], os.getpid())
-            self.assertTrue(info["url"].endswith("#" + ui_token(self.home)))
+            self.assertEqual(info["url"], f"http://{server.address}/")
             connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
-            connection.request("GET", "/api/state", headers={
-                "Host": server.address, "X-Gpuq-Token": ui_token(self.home)})
+            connection.request("GET", "/api/state", headers={"Host": server.address})
             state = json.loads(connection.getresponse().read())
             connection.close()
             self.assertEqual(state["daemon"], {"pid": os.getpid()})

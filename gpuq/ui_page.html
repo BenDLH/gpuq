@@ -257,17 +257,13 @@
 <div id="menu" class="menu" role="menu" hidden></div>
 <script>
 "use strict";
-// `gpuq ui` hands the page its key in the address, and pairing hands another
-// device a key of its own. It comes out of the address and is kept here, so a
-// reload, a bookmark or the plain address still has it.
+// Pairing gives another device a key of its own, kept here. On the machine
+// with the GPU there is none, and none is needed.
 function pageKey() {
-  const given = location.hash.slice(1);
-  history.replaceState(null, "", location.pathname);
   try {
-    if (given) localStorage.setItem("gpuq-key", given);
-    return given || localStorage.getItem("gpuq-key") || "";
+    return localStorage.getItem("gpuq-key") || "";
   } catch {
-    return given;
+    return "";
   }
 }
 let token = pageKey();
@@ -758,7 +754,7 @@ async function drawDevices() {
     showError("devices-error", "");
     const list = $("device-list");
     const mine = you === "this-machine"
-      ? `<li><span class="grow">This machine <span class="faint">· its own key, from gpuq ui</span></span><span class="chip">this device</span></li>`
+      ? `<li><span class="grow">This machine <span class="faint">· needs no pairing</span></span><span class="chip">this device</span></li>`
       : "";
     list.innerHTML = mine + (devices.length ? devices.map((device) => `
       <li>

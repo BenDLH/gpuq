@@ -410,10 +410,8 @@ can also switch the order, and start the daemon if it isn't running. It can't
 add jobs: that stays `gpuq add`.
 
 The daemon serves the page itself, at `http://127.0.0.1:47823/`, for as
-long as it runs. The page's key is kept in `~\.gpuq\ui_token`, and `gpuq ui`
-hands it to the page through its address. The browser remembers it, so once
-`gpuq ui` has opened the page there, it survives a reload and the plain
-address can be opened or bookmarked. An open page that loses the daemon shows
+long as it runs, so you can also open or bookmark that address in any browser
+on the PC. An open page that loses the daemon shows
 "Reconnecting…" and picks up again once it is back. If the port is taken, the
 daemon uses another one, and `gpuq ui` finds it.
 
@@ -422,13 +420,12 @@ which shows that the daemon is down and can start it. That server exits two
 minutes after the page stops asking for updates. Add `--foreground` to serve
 from the console until Ctrl+C.
 
-The server listens on `127.0.0.1` only. Every request must carry a key, name
-an address the server answers at as its host, and, for an action, come from
-the page itself. Other pages open in the browser therefore can't use it.
+The server listens on `127.0.0.1` only. Every request must name an address the
+server answers at as its host, and, for an action, come from the page itself.
+Other pages open in the browser therefore can't use it.
 
-- **This machine** uses the key in `~\.gpuq\ui_token`, which `gpuq ui` hands
-  the page. That key works only at `127.0.0.1`, so a copy of it opens nothing
-  from anywhere else.
+- **On this machine** that is all: no key, no login. Another Windows account
+  on the PC can open the page too.
 - **Every other device** pairs once and gets a key of its own. The server keeps
   only a hash of each key, and any device can be revoked without touching the
   others.
@@ -446,7 +443,12 @@ Add-Content "$env:USERPROFILE\.gpuq\ui_hosts" "<machine>.<tailnet>.ts.net:8443"
 `~\.gpuq\ui_hosts` lists the addresses other than `127.0.0.1` the page may be
 opened at: one per line, exactly as the address bar shows it (`#` starts a
 comment). It is read on every request, so adding or removing one needs no
-restart. Any other proxy works the same way: list the address it serves.
+restart. Any other HTTP proxy works the same way: list the address it serves.
+It must add an `X-Forwarded-For` header, as Tailscale Serve does and nginx does
+only when told to: that header is how gpuq knows a request came from another
+device and needs a key. Don't forward the bare TCP port (`tailscale serve
+--tcp`, `netsh portproxy`): nothing then marks the request, and anyone who
+reaches the port can use the page.
 `tailscale serve --https=8443 off` takes the Tailscale address down again.
 
 To pair a device:

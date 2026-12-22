@@ -6,21 +6,20 @@ It cannot add a job. It is its own process, reading the same store the CLI
 reads, so the daemon stays small and jobs never depend on it.
 
 Any page open in the browser can send requests to 127.0.0.1, so every
-request must carry a key, name this exact address as its Host (no DNS
-rebinding), and, for an action, come from this page's own Origin.
+request must name this exact address as its Host (no DNS rebinding), and, for
+an action, come from this page's own Origin. A browser on this machine needs
+no more than that.
 
 The server listens on 127.0.0.1 only. To reach it from other devices, a proxy
 such as Tailscale Serve forwards to it, and the address the proxy serves is
-listed in ~/.gpuq/ui_hosts so that it passes the same checks. This machine's
-key (~/.gpuq/ui_token) works only at 127.0.0.1; every other device pairs and
-gets a key of its own (see gpuq.devices).
+listed in ~/.gpuq/ui_hosts so that it passes the same checks. Whatever a proxy
+forwards must carry a key, which a device gets by pairing (see gpuq.devices).
 """
 
 import json
 import logging
 import os
 import re
-import secrets
 import subprocess
 import sys
 import threading
@@ -41,10 +40,9 @@ from gpuq.timing import earliest_starts
 
 PAGE = Path(__file__).with_name("ui_page.html")
 UI_FILENAME = "ui.json"
-TOKEN_FILENAME = "ui_token"
 HOSTS_FILENAME = "ui_hosts"
-# Fixed, with a key kept across restarts, so the page's address stays the
-# same and an open page reconnects by itself after the daemon restarts.
+# Fixed, so the page's address stays the same and an open page reconnects by
+# itself after the daemon restarts.
 UI_PORT = 47823
 HISTORY_LIMIT = 50
 LOG_CHUNK_BYTES = 64_000
@@ -57,8 +55,10 @@ REFUSED_BODY_LIMIT = 64_000
 log = logging.getLogger("gpuq")
 JOB_PATH = re.compile(r"^/api/jobs/([0-9a-f]{1,32})/(cancel|stop|up|down|pause|resume|reschedule|log)$")
 DEVICE_PATH = re.compile(r"^/api/devices/([0-9a-f]{8})/revoke$")
-# Who a request came from when it carries this machine's key.
+# Who a request came from when a browser on this machine made it.
 THIS_MACHINE = "this-machine"
+# What the headers a proxy adds to a request it forwards start with.
+PROXY_HEADERS = ("x-forwarded-", "forwarded", "x-real-ip", "via", "tailscale-")
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -154,20 +154,6 @@ def start_daemon() -> tuple[bool, str]:
     return True, "started"
 
 
-def ui_token(home: Path) -> str:
-    """The page's key, made once and kept, so its address survives restarts."""
-    path = home / TOKEN_FILENAME
-    try:
-        token = path.read_text(encoding="utf-8").strip()
-        if token:
-            return token
-    except OSError:
-        pass
-    token = secrets.token_urlsafe(24)
-    path.write_text(token, encoding="utf-8")
-    return token
-
-
 def other_addresses(home: Path) -> set[str]:
     """The addresses besides 127.0.0.1 the page may be reached at, from ~/.gpuq/ui_hosts.
 
@@ -195,7 +181,7 @@ class Server(ThreadingHTTPServer):
     # use, and the two then share its connections.
     allow_reuse_address = False
 
-    def __init__(self, store: Store, home: Path, token: str, *, port: int = 0, daemon_status=None):
+    def __init__(self, store: Store, home: Path, *, port: int = 0, daemon_status=None):
         try:
             super().__init__(("127.0.0.1", port), Handler)
         except OSError:
@@ -205,7 +191,6 @@ class Server(ThreadingHTTPServer):
             super().__init__(("127.0.0.1", 0), Handler)
         self.store = store
         self.home = home
-        self.token = token
         self.devices = Devices(home)
         self.daemon_status = daemon_status
         self.page = PAGE.read_bytes()
@@ -217,7 +202,7 @@ class Server(ThreadingHTTPServer):
 
     @property
     def url(self) -> str:
-        return f"http://{self.address}/#{self.token}"
+        return f"http://{self.address}/"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -258,17 +243,26 @@ class Handler(BaseHTTPRequestHandler):
         scheme, _, address = origin.partition("://")
         return scheme in ("http", "https") and address.lower() in other_addresses(self.server.home)
 
-    def _caller(self) -> str | None:
-        """Whose key the request carries: THIS_MACHINE, a paired device's id, or None.
+    def _from_this_machine(self) -> bool:
+        """Whether the request came straight here, rather than through a proxy.
 
-        This machine's key works only at 127.0.0.1, so a copy of it that leaks
-        does not open the page from anywhere else.
+        The Host alone does not tell: Tailscale Serve passes on the one the
+        client sent, so another device can claim 127.0.0.1. A proxy says so in
+        the headers it adds, which the client cannot take out again.
         """
+        if self.headers.get("Host") != self.server.address:
+            return False
+        if self.headers.get("Origin") not in (None, f"http://{self.server.address}"):
+            return False
+        return not any(name.lower().startswith(PROXY_HEADERS) for name in self.headers.keys())
+
+    def _caller(self) -> str | None:
+        """Who sent the request: THIS_MACHINE, a paired device's id by its key, or None."""
+        if self._from_this_machine():
+            return THIS_MACHINE
         key = self.headers.get("X-Gpuq-Token", "")
         if not key:
             return None
-        if self.headers.get("Host") == self.server.address and secrets.compare_digest(key, self.server.token):
-            return THIS_MACHINE
         device = self.server.devices.device_for(key)
         return device.id if device else None
 
@@ -365,9 +359,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._refuse()
         url = urlparse(self.path)
-        # The page holds no data: the key rides in its URL's fragment, which
-        # the browser never sends, or comes from pairing; the page remembers
-        # it in the browser, and every API call carries it as a header.
+        # The page holds no data, so anyone who reaches it may have it. A
+        # paired device's key is kept in its browser, and every API call
+        # carries it as a header.
         if url.path == "/":
             return self._send(200, self.server.page, "text/html; charset=utf-8")
         caller = self._caller()
@@ -453,7 +447,7 @@ def running_ui(home: Path) -> str | None:
 
 def start_in_daemon(store: Store, home: Path, daemon_status) -> Server:
     """Serves the page from a thread of the daemon, for as long as it runs."""
-    server = Server(store, home, ui_token(home), port=UI_PORT, daemon_status=daemon_status)
+    server = Server(store, home, port=UI_PORT, daemon_status=daemon_status)
     _ui_file(home).write_text(json.dumps({"url": server.url, "pid": os.getpid()}), encoding="utf-8")
     threading.Thread(target=server.serve_forever, name="gpuq-ui", daemon=True).start()
     return server
@@ -472,7 +466,7 @@ def stop_in_daemon(server: Server, home: Path) -> None:
 def serve_ui(*, exit_when_idle: bool) -> int:
     """The page without a daemon: it shows that the daemon is down and can start it."""
     home = gpuq_home()
-    server = Server(Store(home), home, ui_token(home), port=UI_PORT)
+    server = Server(Store(home), home, port=UI_PORT)
     _ui_file(home).write_text(json.dumps({"url": server.url, "pid": os.getpid()}), encoding="utf-8")
 
     def watch_idle() -> None:

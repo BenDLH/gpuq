@@ -1,9 +1,8 @@
 """The devices paired with the UI, and the one-time codes that pair them.
 
-This machine's browser uses the key in ~/.gpuq/ui_token, which `gpuq ui`
-hands it. Any other device pairs once: a page that is already paired, or
-`gpuq pair`, makes a six-digit code; the new device sends that code with a
-name and gets a key of its own. Only a hash of each key is kept, and each
+A browser on this machine needs no key. Any other device pairs once: a page
+that is already open, or `gpuq pair`, makes a six-digit code; the new device
+sends that code with a name and gets a key of its own. Only a hash of each key is kept, and each
 device can be revoked by itself.
 
 A six-digit code can be guessed, so there is one code at a time, it works
