@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# "gpuq" is taken on PyPI by an unrelated project; the command and the
+# import name stay gpuq.
+name = "gpuq-cli"
+dynamic = ["version"]
+description = "Start new work while your GPU is busy: a GPU job queue for coding agents, scripts and you, on one Windows PC."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "BenDLH" }]
+keywords = ["gpu", "queue", "scheduler", "comfyui", "nvidia", "windows", "ai-agents"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Hardware",
+]
+# Standard library only.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/BenDLH/gpuq"
+Source = "https://github.com/BenDLH/gpuq"
+Issues = "https://github.com/BenDLH/gpuq/issues"
+
+[project.scripts]
+gpuq = "gpuq.cli:main"
+gpu_run = "gpuq.gpu_run:main"
+
+[tool.setuptools]
+packages = ["gpuq", "gpuq.arbiters"]
+
+[tool.setuptools.package-data]
+gpuq = ["ui_page.html"]
+
+[tool.setuptools.dynamic]
+version = { attr = "gpuq.__version__" }

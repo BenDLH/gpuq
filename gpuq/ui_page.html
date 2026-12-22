@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gpuq</title>
+<style>
+  :root {
+    --background: #0a0a0a;
+    --card: #121212;
+    --muted: #161616;
+    --border: #262626;
+    --foreground: #ededea;
+    --dim: #c9c9c4;
+    --subtle: #a5a5a0;
+    --faint: #6e6e6a;
+    --primary: #2df5a6;
+    --info: #6aa8ff;
+    --warning: #f0b44c;
+    --destructive: #ff6a55;
+    --sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font: 14px/1.5 var(--sans);
+  }
+  main { max-width: 820px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
+  h2 {
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--faint); margin: 0;
+  }
+  .section-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 24px 0 8px; min-height: 28px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  .dim { color: var(--dim); }
+  .faint { color: var(--faint); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .title > * { flex: none; }
+  .title > strong { flex: 0 1 auto; min-width: 0; }
+  .job-id { user-select: all; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+  .dot.ok { background: var(--primary); }
+  .dot.info { background: var(--info); }
+  .dot.warning { background: var(--warning); }
+  .dot.error { background: var(--destructive); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--muted); font-size: 12px; color: var(--dim);
+  }
+  .chip {
+    display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--muted);
+    border: 1px solid var(--border); font-size: 11.5px; color: var(--subtle); margin-right: 4px;
+  }
+  .state { font-size: 11.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; border: 1px solid; }
+  .state.succeeded { color: var(--primary); border-color: #1f5f45; background: #0d241b; }
+  .state.failed { color: var(--destructive); border-color: #6b2c23; background: #2a120e; }
+  .state.cancelled { color: var(--subtle); border-color: var(--border); background: var(--muted); }
+  .state.interrupted { color: var(--warning); border-color: #67502a; background: #2a2010; }
+  .state.running { color: var(--info); border-color: #2b4a73; background: #0f1b2c; }
+  .state.paused { color: var(--warning); border-color: #67502a; background: #2a2010; }
+  button {
+    font: inherit; font-size: 12.5px; color: var(--foreground); background: var(--muted);
+    border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: #3a3a3a; background: #1c1c1c; }
+  button:disabled { color: var(--faint); cursor: default; }
+  button:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+  button.danger:hover:not(:disabled) { border-color: #6b2c23; color: var(--destructive); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li.job { padding: 10px 0; border-top: 1px solid var(--border); }
+  li.job:first-child { border-top: 0; padding-top: 0; }
+  li.job:last-child { padding-bottom: 0; }
+  /* A row sliding to its new place covers the rows it passes. */
+  [data-queued] { position: relative; background: var(--card); flex-wrap: nowrap; }
+  .position { color: var(--faint); font-family: var(--mono); font-size: 12px; width: 22px; flex: none; align-self: flex-start; padding-top: 1px; }
+  .status { margin-top: 2px; color: var(--dim); }
+  .status.warning { color: var(--warning); }
+  .status.info { color: var(--info); }
+  .status .when { color: var(--faint); }
+  .estimate { color: var(--subtle); flex: none; min-width: 44px; text-align: right; }
+  button.more { flex: none; padding: 2px 9px; font-size: 16px; line-height: 1.2; letter-spacing: 0.05em; }
+  pre.log {
+    margin: 10px 0 0; max-height: 320px; overflow: auto; padding: 10px 12px; border-radius: 8px;
+    background: #050505; border: 1px solid var(--border); font: 11.5px/1.45 var(--mono); color: var(--dim);
+    white-space: pre-wrap; word-break: break-word;
+  }
+  pre.log:empty::before { content: "No output."; color: var(--faint); }
+  pre.log:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+  .gpu-line strong { font-size: 15px; }
+  #now:not(:empty) + #running:not(:has(.empty)) { margin-top: 12px; }
+  #running .empty { display: block; margin-top: 6px; }
+  .cmd { margin-top: 2px; }
+  .timing { font-size: 13px; color: var(--dim); }
+  .timing .faint { font-size: 12.5px; }
+  .progress { height: 6px; border-radius: 3px; background: var(--border); margin: 10px 0 8px; overflow: hidden; }
+  .progress > div { height: 100%; width: 0; background: var(--info); transition: width 0.6s linear; }
+  .progress.over > div { background: var(--warning); }
+  .over-text { color: var(--warning); }
+  .gpu-meta { margin-top: 10px; font-size: 12px; }
+  .gpu-meta:empty { display: none; }
+  h2 .total { margin-left: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; color: var(--subtle); }
+  .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .segmented button { border: 0; border-radius: 0; background: transparent; color: var(--subtle); padding: 3px 10px; }
+  .segmented button + button { border-left: 1px solid var(--border); }
+  .segmented button[aria-pressed="true"] { background: #1f1f1f; color: var(--foreground); }
+  .order-label { font-size: 12px; color: var(--faint); }
+  .empty { color: var(--faint); }
+  .banner { margin-bottom: 12px; border-color: #67502a; color: var(--warning); }
+  .error { color: var(--destructive); }
+  .actions { display: flex; gap: 6px; flex: none; }
+  #history-more { margin-top: 8px; }
+  .menu {
+    position: absolute; z-index: 10; min-width: 210px; padding: 4px; border-radius: 8px;
+    background: #181818; border: 1px solid #333; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+  .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 10px; }
+  .menu button:hover:not(:disabled), .menu button:focus-visible { background: #242424; outline: none; }
+  .menu button.danger { color: var(--destructive); }
+  .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 2px; }
+  dialog {
+    width: min(420px, calc(100vw - 32px)); padding: 16px; border-radius: 10px;
+    background: var(--card); color: var(--foreground); border: 1px solid var(--border);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  dialog label { display: block; margin-top: 12px; color: var(--dim); }
+  dialog input {
+    display: block; width: 100%; margin-top: 4px; padding: 5px 8px; border-radius: 6px;
+    font: 12.5px var(--mono); color: var(--foreground); background: var(--muted); border: 1px solid var(--border);
+  }
+  dialog input:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+  dialog p { margin: 12px 0 0; }
+  dialog .actions { justify-content: flex-end; margin-top: 14px; }
+  button.primary { color: var(--primary); border-color: #1f5f45; }
+  /* Until this browser has a key that works, only the pairing form shows. */
+  body.unpaired main > .section-head, body.unpaired main > section:not(#pair), body.unpaired #banner,
+  body.unpaired #daemon, body.unpaired #history-more { display: none; }
+  #pair { max-width: 420px; }
+  #pair p { margin: 8px 0 0; }
+  #pair label { display: block; margin-top: 12px; color: var(--dim); }
+  #pair input {
+    display: block; width: 100%; margin-top: 4px; padding: 5px 8px; border-radius: 6px;
+    font: 12.5px var(--mono); color: var(--foreground); background: var(--muted); border: 1px solid var(--border);
+  }
+  #pair .actions { justify-content: flex-end; margin-top: 14px; }
+  #device-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+  #device-list li:first-child { border-top: 0; }
+  #code-box { margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--muted); border: 1px solid var(--border); }
+  .code { font-size: 26px; letter-spacing: 0.12em; color: var(--primary); }
+  @media (max-width: 520px) {
+    .run-foot .actions { flex-basis: 100%; }
+    .order-label { display: none; }
+    /* Narrow: a label wraps rather than being cut to a few letters. */
+    .title { flex-wrap: wrap; row-gap: 0; }
+    .title > strong.truncate { white-space: normal; overflow-wrap: anywhere; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>gpuq</h1>
+    <span id="daemon" class="pill"><span class="dot"></span>Checking…</span>
+    <span class="grow"></span>
+    <span id="notice" class="dim" role="status"></span>
+    <span id="message" class="faint" role="status"></span>
+    <button id="devices-open" hidden>Devices</button>
+  </header>
+  <div id="banner" class="card banner" hidden></div>
+
+  <section id="pair" class="card" hidden>
+    <form id="pair-form">
+      <strong>Pair this device with gpuq</strong>
+      <p class="dim">Get a code from <strong>Devices</strong> on a page that is already open, or by running
+        <span class="mono">gpuq pair</span> on the machine with the GPU. On that machine itself,
+        <span class="mono">gpuq ui</span> opens the page without one.</p>
+      <label>Code
+        <input id="pair-code" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" placeholder="123 456" required>
+      </label>
+      <label>Name for this device
+        <input id="pair-name" autocomplete="off" spellcheck="false" maxlength="40">
+      </label>
+      <p id="pair-error" class="error" role="alert" hidden></p>
+      <div class="actions"><button type="submit" class="primary">Pair</button></div>
+    </form>
+  </section>
+
+  <div class="section-head"><h2>GPU</h2></div>
+  <section class="card">
+    <div id="now"></div>
+    <ul id="running"><li class="empty">Loading…</li></ul>
+    <div id="gpu-meta" class="gpu-meta faint"></div>
+  </section>
+
+  <div class="section-head">
+    <h2>Queue<span id="queue-total" class="total"></span></h2>
+    <span class="grow"></span>
+    <span class="order-label">Goes first:</span>
+    <div id="order" class="segmented" role="group" aria-label="Which waiting job goes first">
+      <button data-order="added" aria-pressed="false"
+        title="The job added first starts first. Estimates still give start times.">First added</button>
+      <button data-order="shortest" aria-pressed="false"
+        title="The job with the shortest estimate starts first, so a quick job doesn't wait behind a long one. Jobs without an estimate go last.">Shortest</button>
+    </div>
+  </div>
+  <section class="card"><ul id="queue"></ul></section>
+
+  <div class="section-head"><h2>Finished</h2></div>
+  <section class="card"><ul id="history"></ul></section>
+  <button id="history-more" hidden></button>
+
+  <dialog id="reschedule" aria-labelledby="reschedule-title">
+    <form id="reschedule-form">
+      <strong id="reschedule-title">When may it start?</strong>
+      <div id="reschedule-job" class="faint"></div>
+      <label>Not before
+        <input id="reschedule-at" autocomplete="off" spellcheck="false" placeholder="13:00 or 2026-11-02T13:00">
+      </label>
+      <label>Once nothing else has used the GPU for
+        <input id="reschedule-idle" autocomplete="off" spellcheck="false" placeholder="20m or 1h30m">
+      </label>
+      <p class="faint">Both empty: as soon as the GPU is free. Both set: it needs both. The job keeps its id and its place in the queue, and stays paused if it is paused.</p>
+      <p id="reschedule-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" id="reschedule-close">Close</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="devices" aria-labelledby="devices-title">
+    <strong id="devices-title">Devices</strong>
+    <p class="faint">Other devices reach this page through an address listed in
+      <span class="mono">~/.gpuq/ui_hosts</span>, such as one Tailscale Serve gives it. Each pairs once and keeps a key of its own.</p>
+    <ul id="device-list"></ul>
+    <div id="code-box" hidden>
+      <div id="code-value" class="code mono"></div>
+      <div id="code-expiry" class="faint"></div>
+      <p class="faint">Open this page's address on the new device and enter the code. It works once.</p>
+    </div>
+    <p id="devices-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" id="devices-close">Close</button>
+      <button type="button" id="code-new" class="primary">Add a device</button>
+    </div>
+  </dialog>
+</main>
+<div id="menu" class="menu" role="menu" hidden></div>
+<script>
+"use strict";
+// `gpuq ui` hands the page its key in the address, and pairing hands another
+// device a key of its own. It comes out of the address and is kept here, so a
+// reload, a bookmark or the plain address still has it.
+function pageKey() {
+  const given = location.hash.slice(1);
+  history.replaceState(null, "", location.pathname);
+  try {
+    if (given) localStorage.setItem("gpuq-key", given);
+    return given || localStorage.getItem("gpuq-key") || "";
+  } catch {
+    return given;
+  }
+}
+let token = pageKey();
+const $ = (id) => document.getElementById(id);
+const escape = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
+
+let state = null;
+// Each open log, by job id: {id, pre, next, timer, automatic, reveal, scrollTop}.
+const openLogs = new Map();
+// Whether the running job's log opens by itself. Closing that log turns this off.
+let followRunning = true;
+let followedJob = null;
+// How many finished jobs show until "Show all" is pressed.
+const HISTORY_SHOWN = 8;
+let showAllHistory = false;
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {...options, headers: {"X-Gpuq-Token": token, ...(options.headers || {})}});
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok && response.status !== 409) throw new Error(body.error || response.statusText);
+  return body;
+}
+
+function clock(iso) {
+  if (!iso) return "-";
+  const moment = new Date(iso);
+  const today = new Date().toDateString() === moment.toDateString();
+  const time = moment.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  return today ? time : `${moment.toLocaleDateString([], {month: "short", day: "numeric"})} ${time}`;
+}
+
+function duration(seconds) {
+  if (seconds == null) return "";
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+// An estimate, said roughly: "45s", "90s", "6m", "1h 20m".
+function rough(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 120 && seconds % 60) return `${seconds}s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h` + (minutes % 60 ? ` ${minutes % 60}m` : "");
+}
+
+// Where an estimate came from.
+function estimateBasis(job) {
+  if (job.estimateRuns == null) return "your estimate";
+  return job.estimateRuns === 1 ? "from 1 past run" : `median of ${job.estimateRuns} past runs`;
+}
+
+// Seconds until a running job should end by its estimate; negative once it is over.
+function secondsLeft(job) {
+  if (job.estimateSeconds == null || !job.startedAt) return null;
+  return job.estimateSeconds - (Date.now() - new Date(job.startedAt)) / 1000;
+}
+
+// Drawn every 2 s, so a row stays and is only redrawn when it has changed: the
+// log open inside it keeps its scroll position and whatever is selected.
+function renderRows(list, jobs, drawRow, emptyHtml) {
+  const wanted = new Set(jobs.map((job) => job.id));
+  for (const row of [...list.children]) {
+    if (!wanted.has(row.dataset.job)) row.remove();
+  }
+  if (!jobs.length) {
+    list.innerHTML = `<li class="empty">${emptyHtml}</li>`;
+    return;
+  }
+  let next = list.firstElementChild;
+  for (const job of jobs) {
+    let row = list.querySelector(`:scope > li[data-job="${job.id}"]`);
+    if (!row) {
+      row = document.createElement("li");
+      row.className = "job";
+      row.dataset.job = job.id;
+      row.append(document.createElement("div"));
+      list.insertBefore(row, next);
+    } else if (row === next) {
+      next = row.nextElementSibling;
+    } else {
+      list.insertBefore(row, next);
+    }
+    const html = drawRow(job);
+    if (row.drawn !== html) {
+      row.firstElementChild.innerHTML = html;
+      row.drawn = html;
+    }
+  }
+}
+
+function logButton(job) {
+  return `<button data-log="${job.id}" aria-label="Log of ${escape(job.label)}"></button>`;
+}
+
+function renderDaemon(daemon) {
+  const element = $("daemon");
+  element.title = "The gpuq daemon, which starts queued jobs";
+  element.innerHTML = daemon
+    ? `<span class="dot ok"></span>Running`
+    : `<span class="dot error"></span>Stopped <button id="start-daemon">Start</button>`;
+  const button = $("start-daemon");
+  if (button) button.onclick = () => act("/api/daemon/start", button);
+}
+
+// The GPU: gpuq's running job when there is one, or what the arbiter sees on the card.
+function renderNow({arbiter, card, daemon, running}) {
+  const job = running[0];
+  const idle = daemon?.othersIdleSince;
+  if (job) {
+    $("now").innerHTML = "";
+  } else {
+    const text = card.own ? "Starting a gpuq job" : card.text;
+    const detail = card.own ? "" : card.detail || (card.since ? `since ${clock(card.since)}` : "");
+    $("now").innerHTML = `
+      <div class="row gpu-line">
+        <span class="dot ${escape(card.tone)}"></span>
+        <strong>${escape(text)}</strong>
+        <span class="dim truncate grow">${escape(detail)}</span>
+      </div>`;
+  }
+  renderRows($("running"), running.slice(0, 1), runningRow, "Nothing from gpuq is running.");
+  const meta = [card.note, !job && idle ? `nothing else has used it since ${clock(idle)}` : ""].filter(Boolean);
+  $("gpu-meta").innerHTML = escape(meta.join(" · "))
+    + `${meta.length ? " · " : ""}<span title="How gpuq tells whether the GPU is free (arbiter in ~/.gpuq/config.json)">watched with ${escape(arbiter)}</span>`;
+  // Apart from the row, which would otherwise be drawn anew every time.
+  const elapsed = $("running").querySelector("[data-started]");
+  if (elapsed) elapsed.textContent = duration((Date.now() - new Date(elapsed.dataset.started)) / 1000);
+  if (job) drawTimeLeft(job);
+}
+
+// A job's label and its id, which gpuq's commands take. A long label is cut
+// short, never the id, and one click selects the id to copy.
+function jobTitle(job, before = "") {
+  return `<div class="title">${before}<strong class="truncate">${escape(job.label)}</strong><span class="job-id mono faint" title="Job id, for gpuq commands">${escape(job.shortId)}</span></div>`;
+}
+
+function runningRow(job) {
+  const estimated = job.estimateSeconds != null;
+  return `
+    <div class="row">
+      <span class="state running">Running</span>
+      <div class="grow">${jobTitle(job)}</div>
+      <span class="faint mono" data-started="${escape(job.startedAt)}" title="How long it has run"></span>
+    </div>
+    <div class="faint mono truncate cmd" title="${escape(job.command)}">${escape(job.command)}</div>
+    ${estimated ? `<div class="progress" data-progress><div></div></div>` : ""}
+    <div class="row run-foot" style="margin-top:${estimated ? 0 : 8}px">
+      <div class="timing grow" data-left>${estimated ? "" : `No estimate, so no time left. <span class="faint">Give one: gpuq estimate ${escape(job.shortId)} 20m</span>`}</div>
+      <div class="actions">${logButton(job)}${job.stopping
+        ? `<span class="dim">Stopping…</span>`
+        : `<button class="danger" data-stop="${job.id}" data-label="${escape(job.label)}">Stop</button>`}</div>
+    </div>`;
+}
+
+function drawTimeLeft(job) {
+  const left = secondsLeft(job);
+  if (left == null) return;
+  const text = $("running").querySelector("[data-left]");
+  const bar = $("running").querySelector("[data-progress]");
+  const of = `of ~${rough(job.estimateSeconds)} (${estimateBasis(job)}) · started ${clock(job.startedAt)}`;
+  if (text) {
+    text.classList.toggle("over-text", left < 0);
+    const lead = left >= 60 ? `~${rough(60 * Math.floor(left / 60))} left`
+      : left >= 0 ? "Under a minute left"
+      : `${rough(-left)} over its estimate`;
+    text.innerHTML = `${escape(lead)} <span class="faint">${escape(of)}</span>`;
+  }
+  if (bar) {
+    bar.classList.toggle("over", left < 0);
+    bar.firstElementChild.style.width = `${Math.min(100, 100 * (1 - left / job.estimateSeconds))}%`;
+  }
+}
+
+// How many jobs wait and their estimates added up, paused ones aside. The
+// running job is not in it: it sits under GPU, with its own time left.
+function renderQueueTotal(queue) {
+  let seconds = 0;
+  let unknown = 0;
+  const queued = queue.filter((job) => job.state === "queued");
+  for (const job of queued) {
+    if (job.estimateSeconds == null) unknown += 1;
+    else seconds += job.estimateSeconds;
+  }
+  const parts = queue.length ? [`${queue.length} waiting`] : [];
+  if (seconds > 0) parts.push(`~${rough(seconds)} of work`);
+  if (unknown) parts.push(`${unknown} without an estimate`);
+  $("queue-total").textContent = parts.join(" · ");
+}
+
+function renderOrder(order) {
+  for (const button of $("order").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.order === order));
+  }
+}
+
+// What a waiting job is waiting for, in a sentence: [text, tone].
+function waitText(job) {
+  const reason = job.reason || "";
+  if (job.state === "paused") return ["Paused: it keeps its place, and won't start until you resume it", "warning"];
+  if (!state.daemon) return ["Won't start while the daemon is stopped", "warning"];
+  if (job.after && reason.startsWith("waiting for job")) {
+    const name = job.afterLabel ? `“${job.afterLabel}”` : `job ${job.after.slice(0, 8)}`;
+    return [`Waits for ${name} to succeed${reason.includes("paused") ? ", which is paused" : ""}`, ""];
+  }
+  if (reason.startsWith("waiting until")) return [`Not before ${clock(job.notBefore)}`, ""];
+  const idle = reason.match(/^waiting: idle (\S+) of (\S+)$/);
+  if (idle) return [`Waits until nothing else has used the GPU for ${idle[2]} (${idle[1]} so far)`, ""];
+  if (reason === "waiting: the card is in use") {
+    return [`Waits until nothing else has used the GPU for ${rough(job.idleSeconds)} (in use now)`, ""];
+  }
+  if (reason === "ready; after the running job") return ["Next, when the running job ends", ""];
+  if (reason === "ready; in line") return ["In line", ""];
+  if (reason === "asking for the GPU") return ["Starting: asking for the GPU", "info"];
+  if (!reason) return ["Checking…", ""];
+  // What the arbiter says it waits for, e.g. "waiting for ComfyUI: 2 prompts".
+  return [reason[0].toUpperCase() + reason.slice(1), "info"];
+}
+
+function startText(job) {
+  if (job.state !== "queued") return "";
+  if (job.earliestStart == null) {
+    // One that waits for its time says so already.
+    if (job.notBefore && new Date(job.notBefore) > Date.now()) return "";
+    return `<span title="A job before it has no estimate, or is paused">start time unknown</span>`;
+  }
+  if (new Date(job.earliestStart) - Date.now() <= 30000) return "";
+  return `<span title="By the estimates of the jobs before it. Other programs using the GPU can make it later">earliest start ${clock(job.earliestStart)}</span>`;
+}
+
+function estimateCell(job) {
+  if (job.estimateSeconds == null) {
+    return `<span class="estimate mono" title="No estimate. Give one: gpuq estimate ${escape(job.shortId)} 20m">–</span>`;
+  }
+  const basis = estimateBasis(job);
+  return `<span class="estimate mono" title="Estimate: ${basis[0].toUpperCase() + basis.slice(1)}">~${rough(job.estimateSeconds)}</span>`;
+}
+
+// The job last moved with Move up or down, which slides over the rows it passes.
+let movedJob = null;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+function queuedRowTops() {
+  return new Map([...$("queue").querySelectorAll("[data-queued]")]
+    .map((row) => [row.dataset.queued, row.getBoundingClientRect().top]));
+}
+
+// Each row slides from where it was to its new place, so a job moved by hand,
+// or pushed along by one added, started or cancelled, can be followed.
+function slideQueuedRows(before) {
+  if (reducedMotion.matches) return;
+  for (const row of $("queue").querySelectorAll("[data-queued]")) {
+    const was = before.get(row.dataset.queued);
+    const shift = was == null ? 0 : was - row.getBoundingClientRect().top;
+    if (Math.abs(shift) < 1) continue;
+    const zIndex = row.dataset.queued === movedJob ? 1 : 0;
+    row.animate([{transform: `translateY(${shift}px)`, zIndex}, {transform: "none", zIndex}],
+                {duration: 260, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)"});
+  }
+}
+
+let queueDrawn = null;
+
+function renderQueue(queue) {
+  if (!queue.length) {
+    queueDrawn = null;
+    $("queue").innerHTML = `<li class="empty">Nothing waiting. Queue a job with <span class="mono">gpuq add --estimate 20m -- python train.py</span></li>`;
+    return;
+  }
+  const before = queuedRowTops();
+  renderQueueRows(queue);
+  slideQueuedRows(before);
+}
+
+function renderQueueRows(queue) {
+  const html = queue.map((job, index) => {
+    const [text, tone] = waitText(job);
+    const start = startText(job);
+    return `
+    <li class="job">
+      <div class="row" data-queued="${job.id}">
+        <span class="position">${index + 1}</span>
+        <div class="grow">
+          ${jobTitle(job, job.state === "paused" ? `<span class="state paused">Paused</span>` : "")}
+          <div class="status ${tone}">${escape(text)}${start ? ` <span class="when">· ${start}</span>` : ""}</div>
+        </div>
+        ${estimateCell(job)}
+        <button class="more" data-menu="${job.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escape(job.label)}">⋯</button>
+      </div>
+    </li>`;
+  }).join("");
+  // Redrawn only when it changed, so a focused button keeps its focus.
+  if (html === queueDrawn) return;
+  queueDrawn = html;
+  $("queue").innerHTML = html;
+  if (menuJob) placeMenu();
+}
+
+// -- a queued job's actions, in a menu ------------------------------------
+
+let menuJob = null;
+
+function menuItems(job) {
+  const queue = state.queue;
+  const index = queue.findIndex((other) => other.id === job.id);
+  const label = escape(job.label);
+  return `
+    <button role="menuitem" data-move="up" data-id="${job.id}" ${index === 0 ? "disabled" : ""}>Move up</button>
+    <button role="menuitem" data-move="down" data-id="${job.id}" ${index === queue.length - 1 ? "disabled" : ""}>Move down</button>
+    <hr>
+    ${job.state === "paused"
+      ? `<button role="menuitem" data-action="resume" data-id="${job.id}">Resume</button>`
+      : `<button role="menuitem" data-action="pause" data-id="${job.id}">Pause (keep its place)</button>`}
+    <button role="menuitem" data-reschedule="${job.id}">Change when it may start…</button>
+    <hr>
+    <button role="menuitem" class="danger" data-cancel="${job.id}" data-label="${label}">Cancel job</button>`;
+}
+
+function openMenu(id) {
+  const job = state.queue.find((other) => other.id === id);
+  if (!job) return;
+  menuJob = id;
+  $("menu").innerHTML = menuItems(job);
+  $("menu").hidden = false;
+  placeMenu();
+  $("menu").querySelector("button:not(:disabled)")?.focus();
+}
+
+// Under its ⋯ button, which a redraw may have replaced.
+function placeMenu() {
+  const button = document.querySelector(`button[data-menu="${menuJob}"]`);
+  const job = state.queue.find((other) => other.id === menuJob);
+  if (!button || !job) return closeMenu(false);
+  for (const other of document.querySelectorAll("button[data-menu]")) other.setAttribute("aria-expanded", String(other === button));
+  const menu = $("menu");
+  const box = button.getBoundingClientRect();
+  menu.style.top = `${box.bottom + scrollY + 4}px`;
+  menu.style.left = `${Math.max(8, box.right + scrollX - menu.offsetWidth)}px`;
+}
+
+function closeMenu(refocus = true) {
+  if (!menuJob) return;
+  const button = document.querySelector(`button[data-menu="${menuJob}"]`);
+  menuJob = null;
+  $("menu").hidden = true;
+  for (const other of document.querySelectorAll("button[data-menu]")) other.setAttribute("aria-expanded", "false");
+  if (refocus && button) button.focus();
+}
+
+$("menu").addEventListener("keydown", (event) => {
+  const items = [...$("menu").querySelectorAll("button:not(:disabled)")];
+  const at = items.indexOf(document.activeElement);
+  if (event.key === "Escape") { event.preventDefault(); closeMenu(); }
+  else if (event.key === "ArrowDown") { event.preventDefault(); items[(at + 1) % items.length]?.focus(); }
+  else if (event.key === "ArrowUp") { event.preventDefault(); items[(at - 1 + items.length) % items.length]?.focus(); }
+  else if (event.key === "Tab") closeMenu(false);
+});
+
+function renderHistory(history) {
+  const shown = showAllHistory ? history : history.slice(0, HISTORY_SHOWN);
+  renderRows($("history"), shown, historyRow, "Nothing has run yet.");
+  const more = $("history-more");
+  more.hidden = history.length <= HISTORY_SHOWN;
+  more.textContent = showAllHistory ? "Show fewer" : `Show all ${history.length}`;
+}
+
+function historyRow(job) {
+  // A stopped job has an exit code too, but its reason says more.
+  const outcome = job.exitCode != null && job.state === "failed" ? `exit ${job.exitCode}` : (job.state === "succeeded" ? "" : (job.reason || ""));
+  const took = job.durationSeconds != null ? ` · took ${duration(job.durationSeconds)}` : "";
+  const estimate = job.durationSeconds != null && job.estimateSeconds != null ? ` (estimate ~${rough(job.estimateSeconds)})` : "";
+  return `
+    <div class="row">
+      <span class="state ${job.state}">${escape(job.state[0].toUpperCase() + job.state.slice(1))}</span>
+      <div class="grow">
+        ${jobTitle(job)}
+        <div class="faint">ended ${clock(job.endedAt)}${took}${estimate}${outcome ? ` · ${escape(outcome)}` : ""}</div>
+      </div>
+      ${job.startedAt ? logButton(job) : ""}
+    </div>`;
+}
+
+function render() {
+  // A job that ends takes its open log along, and moving a log loses its scroll position.
+  for (const log of openLogs.values()) log.scrollTop = log.pre.scrollTop;
+  renderDaemon(state.daemon);
+  renderNow(state);
+  renderOrder(state.order);
+  renderQueue(state.queue);
+  renderQueueTotal(state.queue);
+  renderHistory(state.history);
+  if (menuJob && !state.queue.some((job) => job.id === menuJob)) closeMenu(false);
+  const banner = $("banner");
+  banner.hidden = !!state.daemon;
+  if (!state.daemon) banner.textContent = "The gpuq daemon is stopped, so queued jobs will not start. Start it at the top, or run gpuq install.";
+  followRunningJob();
+  placeLogs();
+}
+
+// One failed request must not end the page: a tab the browser froze, a
+// machine waking from sleep or a daemon restarting all fail for a while and
+// then answer again on the same address. Retries back off to 10 s.
+let failures = 0;
+let noticeTimer = null;
+
+function notify(text) {
+  $("notice").textContent = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { $("notice").textContent = ""; }, 8000);
+}
+
+async function refresh() {
+  try {
+    state = await api("/api/state");
+    failures = 0;
+    $("message").textContent = "";
+    showPairing(false);
+    render();
+  } catch (error) {
+    failures += 1;
+    if (error.message === "forbidden") {
+      $("message").textContent = "";
+      showPairing(true);
+    } else {
+      $("message").innerHTML = `<span class="error">Reconnecting to gpuq…</span>`;
+    }
+  }
+}
+
+// -- pairing a device, and the devices paired ---------------------------------
+
+function deviceGuess() {
+  const agent = navigator.userAgent;
+  for (const [pattern, name] of [[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"],
+                                 [/Macintosh/, "Mac"], [/Windows/, "Windows PC"], [/Linux/, "Linux"]]) {
+    if (pattern.test(agent)) return name;
+  }
+  return "Device";
+}
+
+function showPairing(unpaired) {
+  const was = document.body.classList.contains("unpaired");
+  document.body.classList.toggle("unpaired", unpaired);
+  $("pair").hidden = !unpaired;
+  $("devices-open").hidden = unpaired;
+  if (unpaired && !was) {
+    if (!$("pair-name").value) $("pair-name").value = deviceGuess();
+    $("pair-code").focus();
+  }
+}
+
+function showError(id, text) {
+  $(id).textContent = text;
+  $(id).hidden = !text;
+}
+
+async function submitPairing(event) {
+  event.preventDefault();
+  showError("pair-error", "");
+  try {
+    const response = await fetch("/api/pair", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({code: $("pair-code").value, name: $("pair-name").value}),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) return showError("pair-error", body.error || response.statusText);
+    token = body.key;
+    try { localStorage.setItem("gpuq-key", token); } catch {}
+    $("pair-code").value = "";
+    await refresh();
+  } catch (error) {
+    showError("pair-error", "Could not reach gpuq. Try again.");
+  }
+}
+
+let devicesTimer = null;
+let codeExpires = null;
+// How long a pairing code lasts, as in gpuq/devices.py.
+const CODE_SECONDS = 120;
+
+async function drawDevices() {
+  try {
+    const {you, devices} = await api("/api/devices");
+    showError("devices-error", "");
+    const list = $("device-list");
+    const mine = you === "this-machine"
+      ? `<li><span class="grow">This machine <span class="faint">· its own key, from gpuq ui</span></span><span class="chip">this device</span></li>`
+      : "";
+    list.innerHTML = mine + (devices.length ? devices.map((device) => `
+      <li>
+        <span class="grow truncate">${escape(device.name)} <span class="faint mono">${escape(device.id)}</span><br>
+          <span class="faint">added ${clock(device.addedAt)} · last seen ${clock(device.seenAt)}</span></span>
+        ${device.id === you ? `<span class="chip">this device</span>` : ""}
+        <button class="danger" data-revoke="${device.id}" data-name="${escape(device.name)}">Revoke</button>
+      </li>`).join("") : `<li class="empty">No other device is paired.</li>`);
+    // A code is spent once a device paired after it was made shows up.
+    const made = new Date(codeExpires) - CODE_SECONDS * 1000;
+    if (codeExpires && devices.some((device) => new Date(device.addedAt) >= made)) {
+      codeExpires = null;
+      $("code-box").hidden = true;
+    }
+  } catch (error) {
+    showError("devices-error", error.message === "forbidden" ? "This device's key no longer works." : error.message);
+  }
+  drawCodeExpiry();
+}
+
+function drawCodeExpiry() {
+  if (!codeExpires) return;
+  const left = Math.round((new Date(codeExpires) - Date.now()) / 1000);
+  $("code-expiry").textContent = left > 0 ? `Works for ${left} more seconds.` : "Expired. Add a device again for a new code.";
+  if (left <= 0) $("code-value").classList.add("faint");
+}
+
+function openDevices() {
+  showError("devices-error", "");
+  drawDevices();
+  $("devices").showModal();
+  clearInterval(devicesTimer);
+  devicesTimer = setInterval(drawDevices, 3000);
+}
+
+async function newCode() {
+  try {
+    const {code, expiresAt} = await api("/api/devices/code", {method: "POST"});
+    codeExpires = expiresAt;
+    $("code-value").textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
+    $("code-value").classList.remove("faint");
+    $("code-box").hidden = false;
+    drawCodeExpiry();
+  } catch (error) {
+    showError("devices-error", error.message);
+  }
+}
+
+async function revoke(button) {
+  const you = button.closest("li").querySelector(".chip");
+  const warning = you ? " This is the device you are using: the page here stops working until it pairs again." : "";
+  if (!confirm(`Revoke "${button.dataset.name}"? It can no longer use gpuq until it pairs again.${warning}`)) return;
+  button.disabled = true;
+  try {
+    await api(`/api/devices/${button.dataset.revoke}/revoke`, {method: "POST"});
+  } catch (error) {
+    showError("devices-error", error.message);
+  }
+  await drawDevices();
+}
+
+function closeDevices() {
+  clearInterval(devicesTimer);
+  $("devices").close();
+}
+
+async function poll() {
+  await refresh();
+  setTimeout(poll, failures === 0 ? 2000 : Math.min(10000, 2000 * failures));
+}
+
+async function act(path, button, body) {
+  button.disabled = true;
+  try {
+    const result = await api(path, {method: "POST", ...(body ? {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {})});
+    if (!result.ok) notify(result.message);
+  } catch (error) {
+    notify(error.message);
+  }
+  button.disabled = false;
+  await refresh();
+}
+
+let rescheduling = null;
+
+function idleText(seconds) {
+  if (seconds == null) return "";
+  const parts = [[Math.floor(seconds / 3600), "h"], [Math.floor(seconds / 60) % 60, "m"], [seconds % 60, "s"]];
+  return parts.filter(([value]) => value > 0).map(([value, unit]) => `${value}${unit}`).join("");
+}
+
+function atText(iso) {
+  if (!iso) return "";
+  const moment = new Date(iso);
+  const two = (value) => String(value).padStart(2, "0");
+  const date = `${moment.getFullYear()}-${two(moment.getMonth() + 1)}-${two(moment.getDate())}`;
+  const seconds = moment.getSeconds() ? `:${two(moment.getSeconds())}` : "";
+  return `${date}T${two(moment.getHours())}:${two(moment.getMinutes())}${seconds}`;
+}
+
+function showRescheduleError(text) {
+  const element = $("reschedule-error");
+  element.textContent = text;
+  element.hidden = !text;
+}
+
+function openReschedule(id) {
+  const job = findJob(id);
+  if (!job) return;
+  rescheduling = id;
+  $("reschedule-job").textContent = `${job.label} · ${job.shortId}`;
+  $("reschedule-at").value = atText(job.notBefore);
+  $("reschedule-idle").value = idleText(job.idleSeconds);
+  showRescheduleError("");
+  $("reschedule").showModal();
+}
+
+async function submitReschedule(event) {
+  event.preventDefault();
+  const at = $("reschedule-at").value.trim();
+  const idle = $("reschedule-idle").value.trim();
+  const when = [...(at ? [`at:${at}`] : []), ...(idle ? [`idle:${idle}`] : [])];
+  try {
+    const result = await api(`/api/jobs/${rescheduling}/reschedule`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({when: when.length ? when : ["free"]}),
+    });
+    if (!result.ok) return showRescheduleError(result.message);
+    $("reschedule").close();
+    await refresh();
+  } catch (error) {
+    showRescheduleError(error.message);
+  }
+}
+
+function findJob(id) {
+  return [...state.running, ...state.queue, ...state.history].find((job) => job.id === id);
+}
+
+function followRunningJob() {
+  const current = state.running[0];
+  if (!current || current.id === followedJob) return;
+  followedJob = current.id;
+  // A log that opened by itself gives way to the next job's. One opened by hand stays.
+  for (const log of openLogs.values()) {
+    if (log.automatic) closeLog(log.id);
+  }
+  if (followRunning && !openLogs.has(current.id)) openLog(current.id, true);
+}
+
+// Puts each open log inside its job's row, and has every Log button say what it will do.
+function placeLogs() {
+  for (const log of openLogs.values()) {
+    const row = document.querySelector(`li.job[data-job="${log.id}"]`);
+    if (!row) {
+      closeLog(log.id);
+    } else if (log.pre.parentElement !== row) {
+      row.append(log.pre);
+      log.pre.scrollTop = log.scrollTop;
+    }
+  }
+  for (const button of document.querySelectorAll("button[data-log]")) {
+    const open = openLogs.has(button.dataset.log);
+    button.setAttribute("aria-expanded", open);
+    button.textContent = open ? "Hide log" : "Log";
+  }
+}
+
+function openLog(id, automatic = false) {
+  const pre = document.createElement("pre");
+  pre.className = "log";
+  pre.tabIndex = 0;
+  pre.setAttribute("aria-label", `Log of ${findJob(id)?.label ?? id}`);
+  const log = {id, pre, next: -1, timer: null, automatic, reveal: !automatic, scrollTop: 0};
+  openLogs.set(id, log);
+  placeLogs();
+  pollLog(log);
+}
+
+function closeLog(id) {
+  const log = openLogs.get(id);
+  if (!log) return;
+  clearTimeout(log.timer);
+  log.pre.remove();
+  openLogs.delete(id);
+}
+
+function toggleLog(id) {
+  const running = state.running[0]?.id === id;
+  if (openLogs.has(id)) {
+    closeLog(id);
+  } else {
+    openLog(id);
+  }
+  if (running) followRunning = openLogs.has(id);
+  placeLogs();
+}
+
+async function pollLog(log) {
+  const stillOpen = () => openLogs.get(log.id) === log;
+  try {
+    const chunk = await api(`/api/jobs/${log.id}/log?from=${log.next}`);
+    if (!stillOpen()) return;
+    const element = log.pre;
+    const atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 8;
+    if (log.next < 0 && chunk.next > chunk.text.length) element.append("…\n");
+    // Added to, never set: setting the text would lose whatever is selected in it.
+    if (chunk.text) element.append(chunk.text);
+    log.next = chunk.next;
+    if (atBottom) element.scrollTop = element.scrollHeight;
+    if (log.reveal) {
+      log.reveal = false;
+      element.scrollIntoView({block: "nearest"});
+    }
+    if (!chunk.finished) log.timer = setTimeout(() => pollLog(log), 1000);
+  } catch (error) {
+    if (stillOpen()) log.timer = setTimeout(() => pollLog(log), 5000);
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  // A click anywhere but the menu closes it; one of its items does its thing first.
+  if (menuJob && !event.target.closest("#menu") && !button?.dataset.menu) closeMenu(false);
+  if (!button) return;
+  if (button.closest("#menu")) closeMenu(false);
+  if (button.dataset.menu) {
+    const same = menuJob === button.dataset.menu;
+    closeMenu(false);
+    if (!same) openMenu(button.dataset.menu);
+  }
+  else if (button.dataset.log) toggleLog(button.dataset.log);
+  else if (button.dataset.order) {
+    if (button.getAttribute("aria-pressed") === "true") return;
+    act("/api/order", button, {order: button.dataset.order}).then(() =>
+      notify(button.dataset.order === "shortest" ? "Shortest estimate goes first" : "First added goes first"));
+  }
+  else if (button.dataset.move) {
+    const moved = movedJob = button.dataset.id;
+    act(`/api/jobs/${moved}/${button.dataset.move}`, button).then(() => {
+      if (movedJob === moved) movedJob = null;
+    });
+  }
+  else if (button.dataset.action) act(`/api/jobs/${button.dataset.id}/${button.dataset.action}`, button);
+  else if (button.dataset.reschedule) openReschedule(button.dataset.reschedule);
+  else if (button.dataset.revoke) revoke(button);
+  else if (button.dataset.stop) {
+    if (confirm(`Stop "${button.dataset.label}"? It is running, and will be killed with its child processes and labelled containers.`)) {
+      act(`/api/jobs/${button.dataset.stop}/stop`, button);
+    }
+  }
+  else if (button.dataset.cancel) {
+    if (confirm(`Cancel "${button.dataset.label}"? It has not started and will not run.`)) {
+      act(`/api/jobs/${button.dataset.cancel}/cancel`, button);
+    }
+  }
+});
+addEventListener("resize", () => { if (menuJob) placeMenu(); });
+$("history-more").onclick = () => { showAllHistory = !showAllHistory; renderHistory(state.history); placeLogs(); };
+$("reschedule-form").onsubmit = submitReschedule;
+$("reschedule-close").onclick = () => $("reschedule").close();
+$("pair-form").onsubmit = submitPairing;
+$("devices-open").onclick = openDevices;
+$("devices-close").onclick = closeDevices;
+$("devices").addEventListener("close", () => clearInterval(devicesTimer));
+$("code-new").onclick = newCode;
+
+poll();
+</script>
+</body>
+</html>

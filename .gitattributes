@@ -1,0 +1,4 @@
+# Every tool here writes LF; this keeps Git for Windows from checking files
+# out with CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf

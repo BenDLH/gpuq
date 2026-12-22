@@ -1,0 +1,58 @@
+name: Release
+
+# Publishing a GitHub release whose tag is v<version> builds the package and
+# uploads it to PyPI as gpuq-cli. PyPI trusts this workflow by name (trusted
+# publishing), so no token is stored: the PyPI publisher must name this
+# repository, release.yml and the environment "pypi".
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the tag matches the version
+        shell: pwsh
+        run: |
+          $version = python -c "import gpuq; print(gpuq.__version__)"
+          if ("${{ github.event.release.tag_name }}" -ne "v$version") {
+            throw "The release tag is ${{ github.event.release.tag_name }}, but gpuq/__init__.py says ${version}: tag it v${version}, or change __version__."
+          }
+      - name: Run the tests
+        run: python -m unittest discover -s tests
+      - name: Build the sdist and wheel
+        run: |
+          python -m pip install --disable-pip-version-check build
+          python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: Upload to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gpuq-cli/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
