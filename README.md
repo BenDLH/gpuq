@@ -1,8 +1,10 @@
 # gpuq
 
-**Start new work while your GPU is busy.**
+https://github.com/user-attachments/assets/550a9767-a2ee-4e3c-a6c8-23a78266b0f1
 
 ![The gpuq page: one job running, seven waiting in line, each saying what it waits for and when it can start](https://raw.githubusercontent.com/BenDLH/gpuq/main/docs/gpuq.png)
+
+**Start new work while your GPU is busy.**
 
 gpuq is a job queue for a Windows PC with one NVIDIA card. When the card is
 busy, your coding agents, your scripts and you don't wait for it, or start a
