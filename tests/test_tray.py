@@ -99,6 +99,14 @@ class ClickTests(HomeCase):
         self.open_page.assert_not_called()
 
 
+class PageIconTests(unittest.TestCase):
+    def test_the_page_has_the_same_icon_colours(self):
+        page = (Path(tray_module.__file__).with_name("ui_page.html")).read_text(encoding="utf-8")
+        colours = ", ".join(f'{look}: "#{bytes(tray_module.TILES[look]).hex()}"' for look in (IDLE, RUNNING, PROBLEM))
+        self.assertIn(f"const ICON_COLOURS = {{{colours}}};", page)
+        self.assertIn(f"#{bytes(tray_module.INK).hex()}", page)
+
+
 class ConfigTests(HomeCase):
     def test_the_icon_is_shown_unless_the_config_says_no(self):
         config = self.home / "config.json"
@@ -129,6 +137,25 @@ class WindowTests(HomeCase):
         out, _ = process.communicate(timeout=60)
         self.assertEqual(out.split(), ["True", "False"])
         self.assertFalse(ask_to_quit(pid))
+
+    def test_it_is_drawn_again_when_the_screens_scaling_changes(self):
+        (self.home / "tray-welcomed").touch()
+        tray = Tray(look=lambda: View(IDLE, ("A test",)), open_page=print, quit=print, home=self.home)
+        sizes, drawn, twice = [16, 32], [], threading.Event()
+        tray._size = lambda: sizes.pop(0) if len(sizes) > 1 else sizes[0]
+        make = tray._icon
+
+        def icon(look, size):
+            drawn.append(size)
+            if len(drawn) == 2:
+                twice.set()
+            return make(look, size)
+
+        tray._icon = icon
+        tray.start()
+        self.assertTrue(twice.wait(timeout=10))
+        tray.stop()
+        self.assertEqual(drawn, [16, 32])
 
     def test_a_look_that_fails_does_not_end_it(self):
         (self.home / "tray-welcomed").touch()

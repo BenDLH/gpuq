@@ -78,7 +78,7 @@ def view(store: Store, status: dict, now: datetime | None = None) -> View:
 INK = (0x17, 0x12, 0x24)
 TILES = {IDLE: (0xA6, 0xA7, 0xB0), RUNNING: (0xB7, 0x9C, 0xFF), PROBLEM: (0xF0, 0xB4, 0x4C)}
 # Each pixel is the average of this many by this many.
-SAMPLES = 4
+SAMPLES = 8
 
 
 def _inside(x: float, y: float, left: float, top: float, right: float, bottom: float, radius: float) -> bool:
@@ -92,8 +92,9 @@ def _inside(x: float, y: float, left: float, top: float, right: float, bottom: f
 
 def _colour(x: float, y: float, look: str) -> tuple[int, int, int] | None:
     """The colour at a point of a 16 by 16 icon, a q on a tile; None outside it."""
-    from_middle = math.hypot(x - 7.5, y - 7)
-    if 2.1 <= from_middle <= 4.5 or (9.6 <= x <= 12 and 2.8 <= y <= 14):
+    # Edges on whole pixels, which keeps them crisp at 16 pixels too.
+    from_middle = math.hypot(x - 7.5, y - 7.5)
+    if 2.5 <= from_middle <= 4.5 or (10 <= x <= 12 and 3 <= y <= 14):
         return INK
     return TILES[look] if _inside(x, y, 0, 0, 16, 16, 3.5) else None
 
@@ -197,8 +198,9 @@ class Tray:
         self.window = None
         self.ready = threading.Event()
         self._view = View(IDLE, ("Starting",))
-        self._shown: View | None = None
-        self._icons: dict[str, int] = {}
+        # What the icon shows now, and at which size it is drawn.
+        self._shown: tuple[View, int] | None = None
+        self._icons: dict[tuple[str, int], int] = {}
         self._double_clicked = False
         self._thread = threading.Thread(target=self._run, name="gpuq-tray", daemon=True)
 
@@ -308,12 +310,23 @@ class Tray:
 
     # -- the icon ---------------------------------------------------------
 
-    def _icon(self, look: str) -> int:
-        if look not in self._icons:
-            size = self._user32.GetSystemMetrics(SM_CXSMICON) or 16
+    def _size(self) -> int:
+        """The taskbar's icon size in pixels, which changes with the screen and its scaling."""
+        user32 = self._user32
+        try:
+            dpi = user32.GetDpiForWindow(wintypes.HWND(user32.FindWindowExW(None, None, "Shell_TrayWnd", None)))
+            size = user32.GetSystemMetricsForDpi(SM_CXSMICON, dpi) if dpi else 0
+        except AttributeError:
+            # Windows before 10.
+            size = 0
+        return size or user32.GetSystemMetrics(SM_CXSMICON) or 16
+
+    def _icon(self, look: str, size: int) -> int:
+        if (look, size) not in self._icons:
             image = icon_image(look, size)
-            self._icons[look] = self._user32.CreateIconFromResourceEx(image, len(image), True, 0x30000, size, size, 0)
-        return self._icons[look]
+            self._icons[look, size] = self._user32.CreateIconFromResourceEx(
+                image, len(image), True, 0x30000, size, size, 0)
+        return self._icons[look, size]
 
     def _notify(self, action: int, flags: int = 0, **fields) -> bool:
         data = NotifyIconData(cbSize=ctypes.sizeof(NotifyIconData), hWnd=self.window, uID=1, uFlags=flags, **fields)
@@ -321,17 +334,18 @@ class Tray:
 
     def _refresh(self) -> None:
         self._view = self.look()
-        if self._view == self._shown:
+        size = self._size()
+        if (self._view, size) == self._shown:
             return
         added = self._shown is not None
         shown = self._notify(
             NIM_MODIFY if added else NIM_ADD, NIF_MESSAGE | NIF_ICON | NIF_TIP,
-            uCallbackMessage=WM_ICON, hIcon=self._icon(self._view.look), szTip=self._view.tip)
+            uCallbackMessage=WM_ICON, hIcon=self._icon(self._view.look, size), szTip=self._view.tip)
         if not shown:
             # No taskbar yet, as just after logon: added at a later look.
             self._shown = None
             return
-        self._shown = self._view
+        self._shown = self._view, size
         if not added:
             self._welcome()
 

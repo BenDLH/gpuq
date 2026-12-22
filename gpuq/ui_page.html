@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gpuq</title>
+<link rel="icon" id="icon" type="image/svg+xml" href="data:,">
 <style>
   :root {
     --background: #0a0a0a;
@@ -649,9 +650,24 @@ function historyRow(job) {
     </div>`;
 }
 
+// The tab's icon: the one in the system tray (gpuq/tray.py), in the same colours.
+const ICON_COLOURS = {idle: "#a6a7b0", running: "#b79cff", problem: "#f0b44c"};
+
+function showIcon(look) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+    <rect width="16" height="16" rx="3.5" fill="${ICON_COLOURS[look]}"/>
+    <circle cx="7.5" cy="7.5" r="3.5" fill="none" stroke="#171224" stroke-width="2"/>
+    <rect x="10" y="3" width="2" height="11" fill="#171224"/></svg>`;
+  const href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  if ($("icon").href !== href) $("icon").href = href;
+}
+
+showIcon("idle");
+
 function render() {
   // A job that ends takes its open log along, and moving a log loses its scroll position.
   for (const log of openLogs.values()) log.scrollTop = log.pre.scrollTop;
+  showIcon(state.card.tone === "error" ? "problem" : state.running.length ? "running" : "idle");
   renderDaemon(state.daemon);
   renderNow(state);
   renderOrder(state.order);
