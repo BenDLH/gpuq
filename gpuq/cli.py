@@ -23,6 +23,7 @@ from gpuq.store import ORDERS, SHORTEST, AmbiguousId, Job, Store, gpuq_home, utc
 from gpuq.timing import (earliest_starts, estimate_from_history, estimate_text, left_text, queued_work,
                          start_text)
 from gpuq.devices import Devices
+from gpuq.tray import ask_to_quit
 from gpuq.ui import HOSTS_FILENAME, open_ui, other_addresses, serve_ui
 
 TASK_NAME = "gpuq"
@@ -32,6 +33,9 @@ EXIT_CANCELLED = 3
 EXIT_INTERRUPTED = 4
 # How long `gpuq cancel --kill` waits to see the job end.
 KILL_WAIT_SECONDS = 30
+# How long `gpuq uninstall` waits for a daemon it asked to stop. It may be
+# asking nvidia-smi or ComfyUI something just then.
+QUIT_WAIT_SECONDS = 15
 # The options of `gpuq add`, to notice one typed after the command.
 ADD_OPTIONS = ("--label", "--when", "--after", "--now", "--estimate", "--env", "--cwd")
 
@@ -466,7 +470,10 @@ def cmd_install(args: argparse.Namespace, store: Store) -> int:
 
 
 def _stop_hidden_daemon() -> None:
-    """Kills the daemon when it is the hidden one the logon task starts.
+    """Stops the daemon when it is the hidden one the logon task starts.
+
+    It is asked first, so that it takes its icon away, and killed when it has
+    no icon to be asked through or does not go.
 
     One started by hand in a console is left to be stopped there. A job the
     daemon is running keeps going, and the next daemon takes it over: its
@@ -481,11 +488,15 @@ def _stop_hidden_daemon() -> None:
         print(f"A gpuq daemon is running in a console as pid {pid}; stop it there with Ctrl+C.")
         return
 
-    subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, text=True)
-    deadline = time.time() + 10
-    while pid_alive(pid) and time.time() < deadline:
-        time.sleep(0.2)
-    if pid_alive(pid):
+    def gone_within(seconds: float) -> bool:
+        deadline = time.time() + seconds
+        while pid_alive(pid) and time.time() < deadline:
+            time.sleep(0.2)
+        return not pid_alive(pid)
+
+    if not (ask_to_quit(pid) and gone_within(QUIT_WAIT_SECONDS)):
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, text=True)
+    if not gone_within(10):
         print(f"Could not stop the gpuq daemon (pid {pid}).", file=sys.stderr)
         return
     # Harmless if they stay: a status file goes stale, and the next daemon
@@ -670,7 +681,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("prune", cmd_prune, "forget finished jobs and delete their logs"),
         ("serve", cmd_serve, "run the daemon (the logon task does this)"),
         ("install", cmd_install, "start the daemon at logon, and now"),
-        ("uninstall", cmd_uninstall, "remove the logon task and stop the hidden daemon"),
+        ("uninstall", cmd_uninstall, "remove the logon task and stop the background daemon"),
     ):
         commands.add_parser(name, help=text).set_defaults(handler=handler)
     for command in commands.choices.values():

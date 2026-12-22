@@ -2,50 +2,78 @@
 
 https://github.com/user-attachments/assets/550a9767-a2ee-4e3c-a6c8-23a78266b0f1
 
-![The gpuq page: one job running, seven waiting in line, each saying what it waits for and when it can start](https://raw.githubusercontent.com/BenDLH/gpuq/main/docs/gpuq.png)
+**A GPU queue for coding agents. Start new work while your GPU is busy.**
 
-**Start new work while your GPU is busy.**
-
-gpuq is a job queue for a Windows PC with one NVIDIA card. When the card is
-busy, your coding agents, your scripts and you don't wait for it, or start a
-second run that crashes both. You queue the GPU work and get on with the next
-thing:
+gpuq lets your coding agents share the one NVIDIA card in your Windows PC.
+Without a queue, an agent that finds the card busy sits waiting for it, or
+starts a second run and risks crashing both. With gpuq, it queues the job, tells
+you when it can start, and moves on to something else. The job starts by itself
+when the card is free.
 
 ```
 gpuq add --label "eval sweep" --estimate 20m -- python eval.py --sweep
 ```
 
-- **The work waits in line, not you.** An agent queues its run, carries on,
-  and picks up the result when it is done.
+- **Made for agents.** [Paste one block](#quick-start) into your agent, and it
+  installs gpuq, tests it, and queues its GPU work from then on.
+- **You and your scripts use the same queue.** Add a job from any terminal, and
+  watch them all on one page.
 - **One job at a time.** No more two runs loading models at once and both
   running out of memory.
-- **First come, or shortest first.** Jobs start in the order they were added,
-  or, with `gpuq order shortest`, a two-minute test goes ahead of a
-  three-hour training run.
 - **It watches the card, not just its own jobs.** If ComfyUI, a game or a
   script you started by hand is using the GPU, the queue waits for it.
-- **Agents know what to do with it.** Paste [a few lines](#with-coding-agents)
-  into your `CLAUDE.md` or `AGENTS.md`, and they queue their work, tell you
-  when it can start, and wait for the result.
-
-It is plain Python with no dependencies, and everything stays on your machine.
+- **It starts with Windows and runs in the system tray.** The icon shows whether
+  a job is running, and a click opens the queue.
+- **Plain Python, no dependencies.** Everything stays on your machine.
 
 I built gpuq for my own PC and use it every day. If something breaks for you,
-[open an issue](https://github.com/BenDLH/gpuq/issues); I fix bugs in the
-evenings.
+[open an issue](https://github.com/BenDLH/gpuq/issues).
+
+## Requirements
+
+- **Windows.** Linux and macOS are not supported.
+- **An NVIDIA card** with its driver installed: `nvidia-smi` should list it. gpuq
+  runs one job at a time on one card, also on a PC with
+  [several](#running-jobs).
+- **One Windows user.** The queue is yours alone, on this PC.
+- **Python 3.10 or newer:** `py --version` says which you have.
+- **[pipx](https://pipx.pypa.io)**, to install gpuq with. If you don't have it:
+
+  ```
+  py -m pip install --user pipx
+  py -m pipx ensurepath
+  ```
+
+  Then open a new terminal, so that it finds `pipx`.
 
 ## Quick start
 
-You need Windows, an NVIDIA card, and Python 3.10 or newer. Install it with
-[pipx](https://pipx.pypa.io):
+Paste this into Claude Code, Codex or another agent that can run commands on
+your PC:
+
+```
+Set up gpuq on this PC. It is a queue for GPU jobs, so that you, other agents and I can share one GPU.
+
+Read https://raw.githubusercontent.com/BenDLH/gpuq/main/README.md and follow the sections named here:
+
+1. Check "Requirements". Install pipx if only that is missing. If anything else is, stop and tell me.
+2. Ask me whether I use ComfyUI, or keep a local model loaded (Ollama, LM Studio, llama.cpp). If I do, set gpuq up for it as "Arbiters" says.
+3. Follow "Install by hand", with its test job. Before `gpuq install`, tell me what it does and wait for my OK. If anything goes wrong, see "Troubleshooting".
+4. Add the "Rules for agents" to your own instructions, word for word, as it says there. Show me the change first.
+5. Tell me what you set up, and how I open the queue.
+```
+
+### Install by hand
 
 ```
 pipx install gpuq-cli
 gpuq install
 ```
 
-The second line starts gpuq in the background (its daemon), now and
-[at every logon](#what-gpuq-install-does). Give it a first job:
+The package is `gpuq-cli`, as the name `gpuq` was taken on PyPI. The second line
+starts gpuq in the background (its daemon), now and
+[at every logon](#what-gpuq-install-does), with an icon added to the system
+tray. To test it, give it a first job:
 
 ```
 gpuq add --label hello -- nvidia-smi
@@ -59,63 +87,118 @@ ID        STATE        STARTS WHEN               LABEL                          
 114d9e3b  succeeded    free                      hello                                          -  exit 0; ended 2026-12-21 21:19 after 2s
 ```
 
-`gpuq ui` opens the queue in your browser. To see it on your phone too, see
-[Tailscale](#from-your-phone-or-another-computer-with-tailscale).
+Click the icon, or run `gpuq ui`, to open the queue in your browser. You can
+also [open it on your phone](#open-it-from-other-devices).
 
-- **Still waiting?** The job's note in `gpuq list` says for what. By default the
-  card counts as free when less than 4 GiB of its memory is in use.
-- **You use ComfyUI?** It keeps its models loaded, so the card never looks free.
-  Tell gpuq to ask it to unload them: see [Arbiters](#arbiters).
-- **You keep a local model loaded?** An LLM server such as Ollama, LM Studio or
-  llama.cpp holding more than 4 GiB has the same effect. Either unload it, or
-  raise `free_below_mib` ([Arbiters](#arbiters)) above what it holds, if your
-  jobs fit in the memory that is left beside it.
-- **"An Application Control policy has blocked this file"?** That is Windows'
-  Smart App Control, which blocks the small `gpuq.exe` that pip makes. Install
-  with `py -m pip install gpuq-cli` and write `py -m gpuq` instead of `gpuq`, and
-  `py -m gpuq.gpu_run` instead of `gpu_run`.
-- **Only trying it out?** Skip `gpuq install`. Run `gpuq serve` in a console of
-  its own, and stop it with Ctrl+C.
+Something not working? See [Troubleshooting](#troubleshooting).
 
-## Scope
+### Rules for agents
 
-- **One GPU.** gpuq manages a single card and runs one job at a time. The
-  `nvidia-smi` arbiter watches card 0 as nvidia-smi numbers them. On a
-  machine with several cards, gpuq still treats them as one: it doesn't
-  schedule jobs onto different cards or run them side by side, and it
-  doesn't set `CUDA_VISIBLE_DEVICES`, so a job sees every card unless its
-  command limits that itself. To keep gpuq's work on one card, set
-  it per job with `--env CUDA_VISIBLE_DEVICES=0`, or for your Windows user
-  for every job. Queues for several cards are not planned.
-- **One machine, one user.** The queue lives in your home folder, and the
-  daemon runs as you. Jobs from other users, or other machines, are out of
-  scope. The page can still be opened from other devices
-  ([below](#from-your-phone-or-another-computer-with-tailscale)).
-- **Windows only.** `gpuq install` uses Task Scheduler, and the launchers
-  in `bin` are `.cmd` files. Linux and macOS are not supported, and not
-  planned.
-- **NVIDIA.** The default arbiter reads `nvidia-smi`. With another arbiter,
-  or `none`, gpuq never calls it.
+An agent needs these rules in the instructions it reads in every project:
+`~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex. Add them
+below what is already there, or in place of an older section on gpuq. If you run
+gpuq as `py -m gpuq`, write that in them too.
 
-## Setup
+```markdown
+# GPU work
 
-The [quick start](#quick-start) is all there is to it. On PyPI it is `gpuq-cli`,
-since `gpuq` was taken; the commands are `gpuq` and `gpu_run`. `pip install
-gpuq-cli` into any Python 3.10 or newer works too. It uses the standard library
-only.
+Never run GPU work directly. Queue it with gpuq, always with an estimate:
+`gpuq add --label "…" --estimate 20m -- <command>`.
+
+- It prints the job's id on stdout, and its place in the queue and earliest
+  start on stderr. Pass those on to the user, then carry on with other work.
+- `gpuq wait <id>` blocks until the job ends and exits with its exit code. Run it
+  in the background if you need the result. `gpuq log <id>` shows the output.
+- Estimates look like `1h30m`, `90s`, or a bare number of minutes. Others plan by
+  them, so base them on past runs (`gpuq list --all`) or the size of the work, and
+  use the same label for the same kind of run. Fix a wrong one with
+  `gpuq estimate <id> <duration>`.
+- A job runs in the current folder with the active Python environment, but does
+  not see other variables you set in the shell. Pass each one with `--env NAME`,
+  before the `--`. Never put a key or token in the command.
+```
+
+![The gpuq page: one job running, seven waiting in line, each saying what it waits for and when it can start](https://raw.githubusercontent.com/BenDLH/gpuq/main/docs/gpuq.png)
+
+## The UI
+
+Click the tray icon or run `gpuq ui` to open the queue in your browser:
+
+- **GPU:** the running job with its live log and time left, and a Stop button. With
+  none running, what else is using the card.
+- **Queue:** the waiting jobs in order, each with what it waits for and its
+  earliest start. A job's **⋯** menu moves, pauses, reschedules or cancels it, and
+  a switch above the queue sets the [order](#queue-order-and-estimates).
+- **Finished:** the latest jobs, with their logs and how long they took.
+
+Jobs are added with `gpuq add`, not on the page. Its address is
+`http://127.0.0.1:47823/`, if you want to bookmark it. If that port is taken,
+gpuq uses another one, and `gpuq ui` finds it. If the daemon isn't running,
+`gpuq ui` opens the page anyway, and you can start the daemon there.
+
+On this PC the page needs no login, and another Windows account on the PC can
+open it too. Nothing on the network can reach it, and other web pages can't use
+it. You can still [open it from your other devices](#open-it-from-other-devices), once
+each is paired.
+
+## Commands
+
+| | |
+| --- | --- |
+| `gpuq add [--label] [--when …] [--after id] [--now] [--estimate 20m] [--env NAME] [--cwd dir] -- command…` | Queues a job, and prints its id. |
+| `gpuq list [--all]` | Queued, paused and running jobs, each with its condition, estimate, why it is waiting and its earliest start. `--all` adds finished jobs. |
+| `gpuq estimate <id> <duration>` | Gives a job that has not ended an estimate. With order `shortest`, one that has not started takes its place again by it. |
+| `gpuq order [added\|shortest]` | Says which waiting job goes first, or switches it ([below](#queue-order-and-estimates)). |
+| `gpuq show <id>` / `gpuq log <id> [-f]` | One job in full, and its output. |
+| `gpuq wait <id>` | Blocks until the job ends, and exits with its exit code. A cancelled job gives 3, an interrupted one 4. |
+| `gpuq cancel <id> [--kill]` | Removes a job that has not started. With `--kill`, stops a running one too. |
+| `gpuq reschedule <id> --when …` | Changes when a job that has not started may start. |
+| `gpuq pause <id>` / `resume <id>` | Holds a queued job in its place, and lets it go again. |
+| `gpuq move <id> up\|down` | Moves a job that has not started one place in the queue. |
+| `gpuq ui` | Opens the queue in the browser ([above](#the-ui)). |
+| `gpuq pair` | Prints a one-time code that pairs another device with the page. |
+| `gpuq devices [--revoke <id>]` | Lists the paired devices, or revokes one. |
+| `gpuq status` | The daemon, since when others have left the card idle, the queue, and what the arbiter says about the card. |
+| `gpuq prune` | Forgets finished jobs and deletes their logs. Estimates still know how long they took. |
+| `gpuq serve` | Runs the daemon in the foreground. |
+| `gpuq install` / `uninstall` | Registers the logon task and starts the daemon; removes the task and stops the background daemon. |
+
+Ids can be shortened to any unique prefix.
+
+gpuq's own options go before the `--`, and everything after it is the job's
+command.
+
+### `gpu_run`: without the queue
+
+```
+gpu_run -- python eval.py
+```
+
+`gpu_run` waits for the card, runs one command right there in your console, and
+exits with its exit code. It has no place in the queue: it takes the next moment
+the card is free, ahead of jobs that are still waiting. It never runs beside one
+of gpuq's jobs, though, nor one of them beside it. Its own messages go to stderr.
+
+## How it runs in the background
 
 ### What `gpuq install` does
 
 > **This runs a background process.** `gpuq install` registers a Windows
-> scheduled task named `gpuq` that starts `pythonw -m gpuq serve` hidden at
-> every logon, with no window or tray icon. While it runs, it starts queued
-> jobs on its own whenever the card is free. Check on
-> it with `gpuq status`, or Task Scheduler → `gpuq`. `gpuq uninstall`
-> removes the task and kills that hidden process, along with its status and
-> lock files and any reservation it held between jobs. A `gpuq serve` you
-> started yourself in a console is left for you to stop with Ctrl+C. A job
-> the daemon started keeps running either way, and the next daemon takes it
-> over. The queue and logs in `%USERPROFILE%\.gpuq` stay.
+> scheduled task named `gpuq` that starts `pythonw -m gpuq serve` at every
+> logon. It has no window, but it does have an icon in the system tray. While it
+> runs, it starts queued jobs on its own whenever the card is free.
+> `gpuq uninstall` removes the task and stops the process, along with its
+> status and lock files and any reservation it held between jobs. A `gpuq
+> serve` you started yourself in a console is left for you to stop with
+> Ctrl+C. A job the daemon started keeps running either way, and the next
+> daemon takes it over. The queue and logs in `%USERPROFILE%\.gpuq` stay.
+
+The icon is grey while nothing runs, violet while a job does, and amber when
+gpuq's config is wrong. Point at it to see what is running, click it to open the
+queue, and right-click it to quit gpuq until your next logon or `gpuq install`.
+Windows may put it behind the `^` arrow: drag it onto the taskbar to keep it in
+view. To do without it, put `"tray": false` in
+[`config.json`](#arbiters) and restart the daemon.
 
 The task runs the Python that `gpuq install` ran from. After `pipx upgrade
 gpuq-cli`, restart the daemon (`gpuq uninstall`, then `gpuq install`) so it
@@ -125,21 +208,6 @@ the task is left pointing at a Python that is gone.
 
 Everything gpuq keeps (the queue, job logs, the daemon's own log) is in
 `%USERPROFILE%\.gpuq`, or `GPUQ_HOME` if that is set.
-
-### From a checkout
-
-To work on gpuq itself, run it from a clone instead:
-
-```
-python bootstrap.py      # makes .venv and puts this folder on its path
-bin\gpuq.cmd install
-```
-
-`bin\gpuq.cmd` and `bin\gpu_run.cmd` are the entry points; add `bin` to
-`PATH`, or call them by full path. They run this checkout's code, from
-whichever folder they are called in. `python -m gpuq` takes the code from the
-current folder instead, which is how to try a worktree's changes. Set
-`GPUQ_HOME` to an empty folder first, or it acts on the real queue.
 
 ### Where the queue lives
 
@@ -175,11 +243,10 @@ A job that has not started can be changed:
   a pause cancels nothing: once resumed, it starts as soon as its conditions
   hold. Rescheduling a paused job leaves it paused.
 
-Once a job has started, none of this applies: it is refused with a message and
-exit code 1, and the process is not touched. The daemon claims a job in the
-queue just before it makes the process, so whichever comes first wins: a job
-paused or cancelled up to that moment does not start, and after it the job
-cannot be changed.
+All of this works only until the job starts. After that, `gpuq reschedule`,
+`pause` and `cancel` change nothing: they say that the job has started and exit
+with code 1, and it keeps running. To stop it, use
+[`gpuq cancel --kill`](#stopping-a-running-job).
 
 Some rules hold for every job:
 
@@ -194,61 +261,12 @@ Some rules hold for every job:
   a job beside it. A job that is not ready does not
   hold up the ones behind it. When the next job is ready the moment one
   ends, and the arbiter granted gpuq a reservation, gpuq keeps it, so the
-  program that gave up the card (with `image-studio`, the companion's
-  inference container) doesn't start up again in between. The next job still
-  waits until the arbiter lets it start.
+  program that gave up the card doesn't start up again in between. The next job
+  still waits until the arbiter lets it start.
 - **Nothing is killed unless you say so.** `gpuq cancel`, `pause` and
   `reschedule` only change a job that has not started. Only `gpuq cancel --kill`
   or the UI's Stop button stops a running one ([below](#stopping-a-running-job)).
   A failed job is not retried.
-
-## Arbiters
-
-An arbiter is how gpuq knows whether the card is free, who else needs it, and
-what goes ahead of its own jobs. There are four:
-
-| | |
-| --- | --- |
-| `nvidia-smi` | Default. The card is free while its memory used is under 4 GiB (`free_below_mib`). Nothing is reserved and nobody is asked, so gpuq looks again before every job. It reads card 0. If nvidia-smi gives no reading, the card counts as free, and the UI says so. |
-| `comfyui` | A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) server, by its HTTP API. gpuq waits while it runs prompts, and once it is idle asks it to unload its models (`POST /free`) before every job, then starts the job when they are gone. Newer ComfyUI doesn't report models it keeps outside torch, so gpuq asks every time. ComfyUI can't be paused, so a prompt queued there while gpuq's job runs loads its models beside the job. When ComfyUI isn't running, it counts as free. |
-| `image-studio` | For the companion app of Image Studio, my own image generation platform, which can hand the card over when asked. You only need it if you run that app, but it shows how a program can [make room for gpuq](https://github.com/BenDLH/gpuq/blob/main/docs/arbiters.md). gpuq asks the companion for the card, which pauses its image jobs and stops its inference container before granting it. Its queued platform jobs go first. With no companion running, the card's memory decides, as with `nvidia-smi`. |
-| `none` | The card always counts as free: the queue, conditions and estimates without watching the GPU. |
-
-To change it, create the file `%USERPROFILE%\.gpuq\config.json`. **For ComfyUI**,
-together with anything else that uses the card:
-
-```json
-{"arbiter": ["comfyui", "nvidia-smi"]}
-```
-
-A job starts once every arbiter in the list lets it, and the card shows what
-each one says. Each sees only its own program: `comfyui` alone doesn't notice
-anything else on the card, which is why `nvidia-smi` is in the list too. gpuq
-looks for ComfyUI at `http://127.0.0.1:8188`. ComfyUI Desktop listens on 8000,
-so give it the address:
-
-```json
-{"arbiter": ["comfyui", "nvidia-smi"], "comfyui": {"url": "http://127.0.0.1:8000"}}
-```
-
-Or keep the default, and change how much memory may be in use:
-
-```json
-{"free_below_mib": 6000}
-```
-
-Every setting is optional. The daemon reads the file when it starts, so
-restart it after a change (`gpuq uninstall`, then `gpuq install`), except for
-`order`, which `gpuq order` and the page change for you. `gpuq add`
-and the rest read it each time. The environment variable `GPUQ_ARBITER` overrides
-the arbiter for one process, for trying one out with `gpuq serve` in a console
-(PowerShell: `$env:GPUQ_ARBITER = "comfyui,nvidia-smi"; gpuq serve`). A file gpuq cannot
-use (bad JSON, an unknown arbiter or setting) does not stop the daemon: it
-starts no job, and each queued job, `gpuq status` and the UI say what is
-wrong.
-
-`gpuq status`, `gpu_run --status` and the UI show which arbiter is in use, and
-what it says about the card.
 
 ## Queue order and estimates
 
@@ -298,200 +316,59 @@ every job behind it a start time; with `shortest` it also decides the order.
 `gpuq list`, `show` and `status` show each job's estimate, a running job's time
 left, and each queued job's earliest start. The UI shows them too.
 
-## With coding agents
+## Arbiters
 
-Several coding agents working on one machine each start GPU runs of their
-own: a training run here, an evaluation there. Started directly, they run
-into each other and run out of memory, or sit waiting for the card. Told to
-queue through gpuq instead, they hand the run over and get on with other
-work. gpuq's output is
-written for that: `gpuq add` prints only the job's id on stdout, so an agent
-can keep it, and says on stderr where the job went and when it can start
-earliest, so the agent can pass that on.
-
-Put something like this in the agents' instructions (`CLAUDE.md`,
-`AGENTS.md` or the like):
-
-```markdown
-# GPU work
-
-Never run GPU work directly. Queue it with gpuq, with an estimate:
-`gpuq add --label "…" --estimate 20m -- <command>`.
-The estimate takes `1h30m`, `90s`, or a bare number of minutes. Several
-sessions share the GPU, and the estimate gives every job behind this one a
-start time. If the queue runs shortest first, it also decides the order, and
-a job with no estimate goes to the back.
-
-- Base the estimate on past runs (`gpuq list --all`, `gpuq show <id>`) or on
-  the size of the work. Reusing a past label also gives gpuq history to go on.
-- If an estimate turns out wrong, fix it with `gpuq estimate <id> <duration>`.
-- `gpuq add` prints the job's id on stdout, and its place in the queue and
-  earliest start on stderr. Pass those on to the user.
-- `gpuq wait <id>` blocks until the job ends and exits with its exit code;
-  `gpuq log <id>` shows its output.
-- A job doesn't see variables you set in the shell. Pass each one it needs with
-  `--env NAME`, before the `--`. Never put a key or token in the command.
-```
-
-A few things help agents along:
-
-- **Labels are the history.** An estimate an agent leaves out comes from the
-  median of past runs with the same label, so a stable label per kind of run
-  ("eval sweep", "lora train small") makes later estimates free and the start
-  times better.
-- **Waiting is a command.** An agent that needs the result can `gpuq wait`
-  in the background and read `gpuq log` when it ends. `gpuq wait` exits 3 for
-  a cancelled job and 4 for an interrupted one, so a script can tell those
-  from the job's own failures.
-- **Jobs don't run in the agent's shell.** A job runs in the folder it was
-  added from, with the venv or conda environment that was active there, but it
-  gets none of the shell's other variables unless they are passed with `--env`
-  (see [Running jobs](#running-jobs)).
-- **Sandboxed agents see the same queue.** gpuq keeps its queue outside
-  `%APPDATA%`, so agents running inside a packaged desktop app write to the
-  queue the daemon reads (see [Where the queue lives](#where-the-queue-lives)).
-
-## Commands
+An arbiter is how gpuq knows whether the card is free, who else needs it, and
+what goes ahead of its own jobs. There are four:
 
 | | |
 | --- | --- |
-| `gpuq add [--label] [--when …] [--after id] [--now] [--estimate 20m] [--env NAME] [--cwd dir] -- command…` | Queues a job, and prints its id. |
-| `gpuq list [--all]` | Queued, paused and running jobs, each with its condition, estimate, why it is waiting and its earliest start. `--all` adds finished jobs. |
-| `gpuq estimate <id> <duration>` | Gives a job that has not ended an estimate. With order `shortest`, one that has not started takes its place again by it. |
-| `gpuq order [added\|shortest]` | Says which waiting job goes first, or switches it ([above](#queue-order-and-estimates)). |
-| `gpuq show <id>` / `gpuq log <id> [-f]` | One job in full, and its output. |
-| `gpuq wait <id>` | Blocks until the job ends, and exits with its exit code. A cancelled job gives 3, an interrupted one 4. |
-| `gpuq cancel <id> [--kill]` | Removes a job that has not started. With `--kill`, stops a running one too. |
-| `gpuq reschedule <id> --when …` | Changes when a job that has not started may start. |
-| `gpuq pause <id>` / `resume <id>` | Holds a queued job in its place, and lets it go again. |
-| `gpuq move <id> up\|down` | Moves a job that has not started one place in the queue. |
-| `gpuq ui` | Opens the queue in the browser (below). |
-| `gpuq pair` | Prints a one-time code that pairs another device with the page. |
-| `gpuq devices [--revoke <id>]` | Lists the paired devices, or revokes one. |
-| `gpuq status` | The daemon, since when others have left the card idle, the queue, and what the arbiter says about the card. |
-| `gpuq prune` | Forgets finished jobs and deletes their logs. Estimates still know how long they took. |
-| `gpuq serve` | Runs the daemon in the foreground. |
-| `gpuq install` / `uninstall` | Registers the logon task and starts the daemon; removes the task and stops the hidden daemon. |
+| `nvidia-smi` | Default. The card is free while its memory used is under 4 GiB (`free_below_mib`). Nothing is reserved and nobody is asked, so gpuq looks again before every job. It reads card 0. If nvidia-smi gives no reading, the card counts as free, and the UI says so. |
+| `comfyui` | A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) server, by its HTTP API. gpuq waits while it runs prompts, and once it is idle asks it to unload its models (`POST /free`) before every job, then starts the job when they are gone. Newer ComfyUI doesn't report models it keeps outside torch, so gpuq asks every time. ComfyUI can't be paused, so a prompt queued there while gpuq's job runs loads its models beside the job. When ComfyUI isn't running, it counts as free. |
+| `image-studio` | For the companion app of Image Studio, my own image generation platform, which can hand the card over when asked. You only need it if you run that app, but it shows how a program can [make room for gpuq](https://github.com/BenDLH/gpuq/blob/main/docs/arbiters.md). gpuq asks the companion for the card, which pauses its image jobs and stops its inference container before granting it. Its queued platform jobs go first. With no companion running, the card's memory decides, as with `nvidia-smi`. |
+| `none` | The card always counts as free: the queue, conditions and estimates without watching the GPU. |
 
-Ids can be shortened to any unique prefix.
+To change it, create the file `%USERPROFILE%\.gpuq\config.json`. **For ComfyUI**,
+together with anything else that uses the card:
 
-gpuq's own options go before the `--`, and everything after it is the job's
-command.
-
-### `gpu_run`: without the queue
-
-```
-gpu_run -- python eval.py
+```json
+{"arbiter": ["comfyui", "nvidia-smi"]}
 ```
 
-`gpu_run` waits for the card, runs one command right there in your console, and
-exits with its exit code. It has no place in the queue: it takes the next moment
-the card is free, ahead of jobs that are still waiting. It never runs beside one
-of gpuq's jobs, though, nor one of them beside it. Its own messages go to stderr.
+A job starts once every arbiter in the list lets it, and the card shows what
+each one says. Each sees only its own program: `comfyui` alone doesn't notice
+anything else on the card, which is why `nvidia-smi` is in the list too. gpuq
+looks for ComfyUI at `http://127.0.0.1:8188`. ComfyUI Desktop listens on 8000,
+so give it the address:
 
-## The UI
-
-`gpuq ui` opens a page in the browser, in three parts:
-
-- **GPU:** gpuq's running job, with a live log and, if it has an estimate, its
-  time left and a progress bar. With none running, who has the card, as the
-  arbiter sees it.
-- **Queue:** the waiting jobs in the order they will start. Each says in a
-  sentence what it waits for ("Next, when the running job ends", "Not before
-  02:00"), with its estimate and earliest start. Above it, the estimated work
-  it all adds up to, and the [order](#queue-order-and-estimates) switch.
-- **Finished:** the most recent jobs, each with how long it took next to its
-  estimate, and up to 50 with **Show all**.
-
-A job's Log button opens its log right under the job, and closes it again. Any
-number can be open. The running job's log opens by itself, and stays open under
-the job once it ends, until the next job starts. If you close the running job's
-log, later jobs' logs stay closed too, until you open one again.
-
-The running job has a Stop button. A queued job's **⋯** menu moves it up or
-down, pauses or resumes it, changes when it may start, or cancels it. The page
-can also switch the order, and start the daemon if it isn't running. It can't
-add jobs: that stays `gpuq add`.
-
-The daemon serves the page itself, at `http://127.0.0.1:47823/`, for as
-long as it runs, so you can also open or bookmark that address in any browser
-on the PC. An open page that loses the daemon shows
-"Reconnecting…" and picks up again once it is back. If the port is taken, the
-daemon uses another one, and `gpuq ui` finds it.
-
-With no daemon running, `gpuq ui` starts a small hidden server instead,
-which shows that the daemon is down and can start it. That server exits two
-minutes after the page stops asking for updates. Add `--foreground` to serve
-from the console until Ctrl+C.
-
-The server listens on `127.0.0.1` only. Every request must name an address the
-server answers at as its host, and, for an action, come from the page itself.
-Other pages open in the browser therefore can't use it.
-
-- **On this machine** that is all: no key, no login. Another Windows account
-  on the PC can open the page too.
-- **Every other device** pairs once and gets a key of its own. The server keeps
-  only a hash of each key, and any device can be revoked without touching the
-  others.
-
-### From your phone or another computer, with Tailscale
-
-[Tailscale](https://tailscale.com) puts your own devices on a private network.
-Its Serve feature gives the page an HTTPS address that only devices on that
-network can open, while gpuq itself stays on `127.0.0.1`.
-
-1. **Install Tailscale** on this PC and on the other device, and sign in to
-   the same account on both.
-2. **Give the page an address.** On this PC, in PowerShell:
-
-   ```powershell
-   & "C:\Program Files\Tailscale\tailscale.exe" serve --bg --https=8443 http://127.0.0.1:47823
-   ```
-
-   It prints the address, such as `https://my-pc.tail1234.ts.net:8443`. The
-   first time, it may give you a link to turn on HTTPS for your network. The
-   address stays across restarts.
-3. **Tell gpuq to answer there,** with your own address:
-
-   ```powershell
-   Add-Content "$env:USERPROFILE\.gpuq\ui_hosts" "my-pc.tail1234.ts.net:8443"
-   ```
-
-4. **Pair the device.** Run `gpuq pair` on this PC, or press **Devices → Add a
-   device** on the page. On the other device, open the address and enter the
-   code. It works once, for two minutes, and five wrong tries end it.
-
-The device keeps its key, so from then on you only open the address. To take
-the address down again:
-
-```powershell
-& "C:\Program Files\Tailscale\tailscale.exe" serve --https=8443 off
+```json
+{"arbiter": ["comfyui", "nvidia-smi"], "comfyui": {"url": "http://127.0.0.1:8000"}}
 ```
 
-**Devices** on the page lists the paired devices, when each was last seen, and
-a Revoke button for each. `gpuq devices` lists them too, and
-`gpuq devices --revoke <id>` revokes one. A revoked device, or one whose
-browser cleared the site's storage, sees the pairing form again.
+Or keep the default, and change how much memory may be in use:
 
-### Through another proxy
+```json
+{"free_below_mib": 6000}
+```
 
-Any other HTTP proxy works the same way: have it forward to
-`http://127.0.0.1:47823`, list its address in `~\.gpuq\ui_hosts`, and pair.
-That file holds one address per line, exactly as the address bar shows it (`#`
-starts a comment). It is read on every request, so a change needs no restart.
+Every setting is optional. The daemon reads the file when it starts, so
+restart it after a change (`gpuq uninstall`, then `gpuq install`), except for
+`order`, which `gpuq order` and the page change for you. `gpuq add`
+and the rest read it each time. The environment variable `GPUQ_ARBITER` overrides
+the arbiter for one process, for trying one out with `gpuq serve` in a console
+(PowerShell: `$env:GPUQ_ARBITER = "comfyui,nvidia-smi"; gpuq serve`). A file gpuq cannot
+use (bad JSON, an unknown arbiter or setting) does not stop the daemon: it
+starts no job, and each queued job, `gpuq status` and the UI say what is
+wrong.
 
-- **The proxy must add an `X-Forwarded-For` header.** That is how gpuq knows a
-  request came from another device and needs a key. Tailscale Serve does it;
-  nginx does only when told to.
-- **Don't forward the bare TCP port** (`tailscale serve --tcp`, `netsh
-  portproxy`). Nothing then marks the request, and anyone who reaches the port
-  can use the page.
-- **Don't bind the server to `0.0.0.0`** instead. That would open it on every
-  network the PC joins, not just the one you meant, and the host check would
-  still refuse it.
+`gpuq status`, `gpu_run --status` and the UI show which arbiter is in use, and
+what it says about the card.
 
 ## Running jobs
 
+- **Several cards.** gpuq watches card 0, as `nvidia-smi` numbers them, and never
+  runs jobs side by side on different cards. A job sees every card, so keep it to
+  one with `--env CUDA_VISIBLE_DEVICES=0`, or set that for your Windows user.
 - **Where and how.** A job runs in the folder it was added from (or
   `--cwd`), with `GPU_RESERVATION_ID` and `GPUQ_JOB_ID` set. Its output goes to
   its own log.
@@ -553,10 +430,82 @@ daemon running, nothing can stop it, and `gpuq cancel --kill` says that too.
 The kill is immediate: a job that should save a checkpoint first needs to do
 that on its own schedule.
 
+## Open it from other devices
+
+### With Tailscale
+
+[Tailscale](https://tailscale.com) puts your own devices on a private network.
+Its Serve feature gives the page an HTTPS address that only devices on that
+network can open, while gpuq itself stays on `127.0.0.1`.
+
+1. **Install Tailscale** on this PC and on the other device, and sign in to
+   the same account on both.
+2. **Give the page an address.** On this PC, in PowerShell:
+
+   ```powershell
+   & "C:\Program Files\Tailscale\tailscale.exe" serve --bg --https=8443 http://127.0.0.1:47823
+   ```
+
+   It prints the address, such as `https://my-pc.tail1234.ts.net:8443`. The
+   first time, it may give you a link to turn on HTTPS for your network. The
+   address stays across restarts.
+3. **Tell gpuq to answer there,** with your own address:
+
+   ```powershell
+   Add-Content "$env:USERPROFILE\.gpuq\ui_hosts" "my-pc.tail1234.ts.net:8443"
+   ```
+
+4. **Pair the device.** Run `gpuq pair` on this PC, or press **Devices → Add a
+   device** on the page. On the other device, open the address and enter the
+   code. It works once, for two minutes, and five wrong tries end it.
+
+The device keeps its key, so from then on you only open the address. To take
+the address down again:
+
+```powershell
+& "C:\Program Files\Tailscale\tailscale.exe" serve --https=8443 off
+```
+
+**Devices** on the page, or `gpuq devices`, lists the paired devices and can
+revoke any of them.
+
+### With another proxy
+
+Any other HTTP proxy works the same way: point it at `http://127.0.0.1:47823`,
+add its address to `~\.gpuq\ui_hosts` (one per line, as the address bar shows
+it), and pair.
+
+- **It must add an `X-Forwarded-For` header.** That is how gpuq knows that a
+  request came from another device and needs a key. nginx only does it when told
+  to.
+- **Never forward the bare TCP port** (`tailscale serve --tcp`, `netsh
+  portproxy`). Requests then look local, and anyone who reaches the port can use
+  the page without a key.
+
+## Troubleshooting
+
+- **Still waiting?** The job's note in `gpuq list` says for what. By default the
+  card counts as free when less than 4 GiB of its memory is in use.
+- **You use ComfyUI?** It keeps its models loaded, so the card never looks free.
+  Tell gpuq to ask it to unload them: see [Arbiters](#arbiters).
+- **You keep a local model loaded?** An LLM server such as Ollama, LM Studio or
+  llama.cpp holding more than 4 GiB has the same effect. Either unload it, or
+  raise `free_below_mib` ([Arbiters](#arbiters)) above what it holds, if your
+  jobs fit in the memory that is left beside it.
+- **`gpuq` or `pipx` is not found?** The terminal, or the agent's app, was open
+  before pipx put its folder on `PATH`. Restart it, or until then use
+  `py -m pipx` and `%USERPROFILE%\.local\bin\gpuq.exe`.
+- **"An Application Control policy has blocked this file"?** That is Windows'
+  Smart App Control, which blocks the small `gpuq.exe` that pip makes. Install
+  with `py -m pip install gpuq-cli` and write `py -m gpuq` instead of `gpuq`, and
+  `py -m gpuq.gpu_run` instead of `gpu_run`.
+- **Only trying it out?** Skip `gpuq install`. Run `gpuq serve` in a console of
+  its own, and stop it with Ctrl+C.
+
 ## Tests
 
 ```
-.venv\Scripts\python -m unittest discover -s tests
+python -m unittest discover -s tests
 ```
 
 ## License

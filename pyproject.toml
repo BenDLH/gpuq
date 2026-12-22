@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 # import name stay gpuq.
 name = "gpuq-cli"
 dynamic = ["version"]
-description = "Start new work while your GPU is busy: a GPU job queue for coding agents, scripts and you, on one Windows PC."
+description = "A GPU queue for coding agents: start new work while your GPU is busy."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

@@ -16,7 +16,8 @@ in:
 
 Which one is in ~/.gpuq/config.json, or GPUQ_ARBITER for one process. A card
 that several programs hold takes a list of them: a job starts once all agree.
-The same file holds the queue's order, which `queue_order` reads.
+The same file holds the queue's order, which `queue_order` reads, and whether
+the daemon shows its icon, which `tray_wanted` does.
 """
 
 import json
@@ -39,6 +40,7 @@ CONFIG_KEYS = {
     "free_below_mib": "the card counts as free below this much memory used, in MiB",
     "comfyui": 'the comfyui arbiter\'s settings: {"url": "http://127.0.0.1:8188"}',
     "order": 'which waiting job goes first: "added" (the first added, the default) or "shortest" (the shortest estimate)',
+    "tray": "whether the daemon shows its icon beside the clock: true (the default) or false",
 }
 # How each order is said to people.
 ORDER_TEXT = {"added": "first added, first run", "shortest": "shortest estimate first"}
@@ -215,7 +217,17 @@ def load_config(home: Path) -> dict:
     order = config.get("order")
     if order is not None and order not in ORDERS:
         raise ConfigError(f'order in {path} must be {" or ".join(map(json.dumps, ORDERS))}')
+    if not isinstance(config.get("tray", True), bool):
+        raise ConfigError(f"tray in {path} must be true or false")
     return config
+
+
+def tray_wanted(home: Path) -> bool:
+    """Whether the daemon shows its icon. With a config that cannot be read it does, to say so."""
+    try:
+        return load_config(home).get("tray", True)
+    except ConfigError:
+        return True
 
 
 def queue_order(home: Path) -> str:

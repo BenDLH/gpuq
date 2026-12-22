@@ -56,6 +56,7 @@ class RestartTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name)
+        (self.home / "config.json").write_text('{"tray": false}', encoding="utf-8")
         self.store = Store(self.home)
         self.addCleanup(self.end_everything)
 

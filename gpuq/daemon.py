@@ -6,11 +6,13 @@ import logging
 import logging.handlers
 import os
 import sys
+import threading
 import time
+import webbrowser
 from pathlib import Path
 from typing import IO
 
-from gpuq.arbiters import Arbiter, Broken, ConfigError, choose
+from gpuq.arbiters import Arbiter, Broken, ConfigError, choose, tray_wanted
 from gpuq.files import FileLock, write_atomic
 from gpuq.process import Survivor, find_survivor, kill_job, labelled_for_job, spawn
 from gpuq.scheduler import CARD_LOCK_FILENAME, Scheduler
@@ -171,6 +173,10 @@ def serve() -> int:
     def status() -> dict:
         return {"pid": os.getpid(), "startedAt": started_at, "beatAt": time.time(), **scheduler.status()}
 
+    # Set when someone quits gpuq.
+    quitting = threading.Event()
+    tray = None
+
     # Imported here: ui imports this module.
     from gpuq.ui import start_in_daemon, stop_in_daemon
     ui_server = None
@@ -179,14 +185,25 @@ def serve() -> int:
         log.info("UI at %s", ui_server.url.split("#")[0])
     except Exception:
         log.exception("Could not start the UI")
+    if sys.platform == "win32" and tray_wanted(home):
+        from gpuq.tray import Tray, view
+        tray = Tray(
+            look=lambda: view(store, scheduler.status()),
+            open_page=lambda: webbrowser.open(ui_server.url) if ui_server else None,
+            quit=quitting.set,
+            home=home,
+        )
+        tray.start()
     try:
-        while True:
+        while not quitting.is_set():
             try:
                 scheduler.tick()
             except Exception:
                 log.exception("Tick failed")
             write_status(home, status())
-            time.sleep(TICK_SECONDS)
+            quitting.wait(TICK_SECONDS)
+        # Exits with 0, which Task Scheduler does not take for a crash to restart after.
+        log.info("gpuq daemon stopping, as asked")
     except KeyboardInterrupt:
         log.info("gpuq daemon stopping")
     except BaseException:
@@ -195,6 +212,8 @@ def serve() -> int:
         log.exception("gpuq daemon stopped on an error")
         raise
     finally:
+        if tray is not None:
+            tray.stop()
         if ui_server is not None:
             stop_in_daemon(ui_server, home)
         scheduler.stop()
