@@ -59,7 +59,8 @@ ID        STATE        STARTS WHEN               LABEL                          
 114d9e3b  succeeded    free                      hello                                          -  exit 0; ended 2026-12-21 21:19 after 2s
 ```
 
-`gpuq ui` opens the queue in your browser.
+`gpuq ui` opens the queue in your browser. To see it on your phone too, see
+[Tailscale](#from-your-phone-or-another-computer-with-tailscale).
 
 - **Still waiting?** The job's note in `gpuq list` says for what. By default the
   card counts as free when less than 4 GiB of its memory is in use.
@@ -89,7 +90,7 @@ ID        STATE        STARTS WHEN               LABEL                          
 - **One machine, one user.** The queue lives in your home folder, and the
   daemon runs as you. Jobs from other users, or other machines, are out of
   scope. The page can still be opened from other devices
-  ([below](#from-another-device)).
+  ([below](#from-your-phone-or-another-computer-with-tailscale)).
 - **Windows only.** `gpuq install` uses Task Scheduler, and the launchers
   in `bin` are `.cmd` files. Linux and macOS are not supported, and not
   planned.
@@ -430,43 +431,61 @@ Other pages open in the browser therefore can't use it.
   only a hash of each key, and any device can be revoked without touching the
   others.
 
-### From another device
+### From your phone or another computer, with Tailscale
 
-The server stays on `127.0.0.1`, and something you trust forwards to it. With
-Tailscale, Serve gives it a tailnet-only HTTPS address:
+[Tailscale](https://tailscale.com) puts your own devices on a private network.
+Its Serve feature gives the page an HTTPS address that only devices on that
+network can open, while gpuq itself stays on `127.0.0.1`.
+
+1. **Install Tailscale** on this PC and on the other device, and sign in to
+   the same account on both.
+2. **Give the page an address.** On this PC, in PowerShell:
+
+   ```powershell
+   & "C:\Program Files\Tailscale\tailscale.exe" serve --bg --https=8443 http://127.0.0.1:47823
+   ```
+
+   It prints the address, such as `https://my-pc.tail1234.ts.net:8443`. The
+   first time, it may give you a link to turn on HTTPS for your network. The
+   address stays across restarts.
+3. **Tell gpuq to answer there,** with your own address:
+
+   ```powershell
+   Add-Content "$env:USERPROFILE\.gpuq\ui_hosts" "my-pc.tail1234.ts.net:8443"
+   ```
+
+4. **Pair the device.** Run `gpuq pair` on this PC, or press **Devices → Add a
+   device** on the page. On the other device, open the address and enter the
+   code. It works once, for two minutes, and five wrong tries end it.
+
+The device keeps its key, so from then on you only open the address. To take
+the address down again:
 
 ```powershell
-& "C:\Program Files\Tailscale\tailscale.exe" serve --bg --https=8443 http://127.0.0.1:47823
-Add-Content "$env:USERPROFILE\.gpuq\ui_hosts" "<machine>.<tailnet>.ts.net:8443"
+& "C:\Program Files\Tailscale\tailscale.exe" serve --https=8443 off
 ```
-
-`~\.gpuq\ui_hosts` lists the addresses other than `127.0.0.1` the page may be
-opened at: one per line, exactly as the address bar shows it (`#` starts a
-comment). It is read on every request, so adding or removing one needs no
-restart. Any other HTTP proxy works the same way: list the address it serves.
-It must add an `X-Forwarded-For` header, as Tailscale Serve does and nginx does
-only when told to: that header is how gpuq knows a request came from another
-device and needs a key. Don't forward the bare TCP port (`tailscale serve
---tcp`, `netsh portproxy`): nothing then marks the request, and anyone who
-reaches the port can use the page.
-`tailscale serve --https=8443 off` takes the Tailscale address down again.
-
-To pair a device:
-
-1. Get a code: **Devices → Add a device** on a page that is already open, or
-   `gpuq pair` on this machine. A code works once, for two minutes, and five
-   wrong tries end it.
-2. On the new device, open the address and enter the code, with a name for the
-   device. The page keeps the device's key from then on.
 
 **Devices** on the page lists the paired devices, when each was last seen, and
 a Revoke button for each. `gpuq devices` lists them too, and
 `gpuq devices --revoke <id>` revokes one. A revoked device, or one whose
 browser cleared the site's storage, sees the pairing form again.
 
-Don't bind the server to `0.0.0.0` instead. That would open it on every network
-the PC joins, not just the one you meant, and the host check would still
-refuse it.
+### Through another proxy
+
+Any other HTTP proxy works the same way: have it forward to
+`http://127.0.0.1:47823`, list its address in `~\.gpuq\ui_hosts`, and pair.
+That file holds one address per line, exactly as the address bar shows it (`#`
+starts a comment). It is read on every request, so a change needs no restart.
+
+- **The proxy must add an `X-Forwarded-For` header.** That is how gpuq knows a
+  request came from another device and needs a key. Tailscale Serve does it;
+  nginx does only when told to.
+- **Don't forward the bare TCP port** (`tailscale serve --tcp`, `netsh
+  portproxy`). Nothing then marks the request, and anyone who reaches the port
+  can use the page.
+- **Don't bind the server to `0.0.0.0`** instead. That would open it on every
+  network the PC joins, not just the one you meant, and the host check would
+  still refuse it.
 
 ## Running jobs
 

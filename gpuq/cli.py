@@ -525,7 +525,7 @@ def cmd_pair(args: argparse.Namespace, store: Store) -> int:
         print("Other devices reach the page at: " + ", ".join(addresses))
     else:
         print(f"No address is listed in {store.home / HOSTS_FILENAME}, so other devices cannot reach the page yet. "
-              "See the README's section on reaching the UI from another device.")
+              "See the README's section on opening the page from your phone.")
     return 0
 
 
