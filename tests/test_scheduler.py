@@ -121,6 +121,48 @@ class World:
         self.folder.cleanup()
 
 
+class AdoptTests(unittest.TestCase):
+    """A job an earlier daemon started and that still runs when the next one comes."""
+
+    def setUp(self):
+        self.world = World()
+        self.addCleanup(self.world.close)
+        world = self.world
+        world.scheduler.card_lock = FileLock(Path(world.folder.name) / "card.lock")
+        self.addCleanup(world.scheduler.card_lock.release)
+        self.job, self.child, self.other = world.add("surviving"), None, world.add("next")
+        self.child = world.add("child", after=self.job.id)
+        world.store.claim(self.job.id)
+        world.store.set_pid(self.job.id, 77)
+        self.process = FakeProcess(77)
+        world.scheduler.adopt(world.store.get(self.job.id), self.process)
+
+    def test_nothing_starts_beside_it_and_its_end_is_its_own(self):
+        world = self.world
+        for _ in range(3):
+            world.tick()
+        self.assertEqual(world.spawned, [])
+        self.assertTrue(world.holds[-1].opened)
+        self.assertFalse(FileLock(world.scheduler.card_lock.path).acquire())
+        self.assertEqual(world.scheduler.status()["runningJob"], self.job.id)
+
+        self.process.code = 0
+        world.tick()
+        self.assertEqual(world.job_state(self.job), "succeeded")
+        world.tick()
+        world.grant()
+        world.tick()
+        self.assertEqual(world.spawned, [self.other.id])
+        self.assertEqual(world.job_state(self.child), "queued")
+
+    def test_it_can_be_stopped(self):
+        self.world.store.request_stop(self.job.id, "enough")
+        self.world.tick()
+        self.world.tick()
+        self.assertEqual(self.process.kills, 1)
+        self.assertEqual(self.world.job_state(self.job), "cancelled")
+
+
 class SchedulerCase(unittest.TestCase):
     def setUp(self):
         self.world = World()

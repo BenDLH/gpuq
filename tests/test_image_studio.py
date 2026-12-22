@@ -32,7 +32,10 @@ class ReservationTests(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertGreaterEqual(len(writes), 4)
                 self.assertFalse(hold.lost)
-                self.assertEqual(json.loads(hold.path.read_text(encoding="utf-8"))["id"], hold.id)
+                # The heartbeat holds this while it writes, and Windows refuses
+                # to open a file that is just being replaced.
+                with hold._lock:
+                    self.assertEqual(json.loads(hold.path.read_text(encoding="utf-8"))["id"], hold.id)
             finally:
                 hold.release()
 

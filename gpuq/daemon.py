@@ -12,7 +12,7 @@ from typing import IO
 
 from gpuq.arbiters import Arbiter, Broken, ConfigError, choose
 from gpuq.files import FileLock, write_atomic
-from gpuq.process import kill_job, labelled_for_job, spawn
+from gpuq.process import Survivor, find_survivor, kill_job, labelled_for_job, spawn
 from gpuq.scheduler import CARD_LOCK_FILENAME, Scheduler
 from gpuq.store import INTERRUPTED, Job, Store, gpuq_home, utc_now
 
@@ -67,17 +67,27 @@ def process_image(pid: int) -> str | None:
         kernel32.CloseHandle(handle)
 
 
-def recover(store: Store) -> None:
-    """Jobs the last daemon left running are not restarted, only recorded."""
+def recover(store: Store) -> tuple[Job, Survivor] | None:
+    """The job the last daemon left running, for this one to take over.
+
+    It still has the card, so nothing may start beside it. One that ended
+    while no daemon ran is recorded interrupted, as nobody saw its exit code,
+    and never started again.
+    """
+    survivor = None
     for job in store.running():
-        alive = job.pid is not None and pid_alive(job.pid)
-        reason = "the daemon stopped while it ran"
+        # One job runs at a time, so there is only one to find.
+        process = find_survivor(job.pid, job.started_at) if job.pid is not None and survivor is None else None
+        if process is not None:
+            log.info("%s still runs as pid %s; taking it over", job.short_id, job.pid)
+            survivor = (job, process)
+            continue
+        reason = "the daemon stopped while it ran, and it ended before the next one started"
         if job.pid is None:
             reason = "the daemon stopped as it started this job; it may or may not have run"
-        elif alive:
-            reason += f"; it may still be running as pid {job.pid}"
         log.warning("Marking %s interrupted: %s", job.short_id, reason)
         store.finish(job.id, INTERRUPTED, reason=reason)
+    return survivor
 
 
 def _job_spawner(arbiter: Arbiter):
@@ -143,7 +153,7 @@ def serve() -> int:
         return 0
 
     store = Store(home)
-    recover(store)
+    survivor = recover(store)
     arbiter = _arbiter(home)
     scheduler = Scheduler(
         store=store,
@@ -153,6 +163,8 @@ def serve() -> int:
         kill=_kill,
         card_lock=FileLock(home / CARD_LOCK_FILENAME),
     )
+    if survivor is not None:
+        scheduler.adopt(*survivor)
     started_at = time.time()
     log.info("gpuq daemon started as pid %s, with the %s arbiter", os.getpid(), arbiter.name)
 

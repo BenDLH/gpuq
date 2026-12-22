@@ -33,7 +33,7 @@ EXIT_INTERRUPTED = 4
 # How long `gpuq cancel --kill` waits to see the job end.
 KILL_WAIT_SECONDS = 30
 # The options of `gpuq add`, to notice one typed after the command.
-ADD_OPTIONS = ("--label", "--when", "--after", "--now", "--estimate", "--cwd")
+ADD_OPTIONS = ("--label", "--when", "--after", "--now", "--estimate", "--env", "--cwd")
 
 
 def _find(store: Store, id_or_prefix: str) -> Job:
@@ -49,6 +49,24 @@ def _warn_without_daemon() -> None:
     if read_status() is None:
         print("gpuq: no daemon is running, so nothing will start; run `gpuq serve` or `gpuq install`",
               file=sys.stderr)
+
+
+def _passed_env(given: list[str]) -> dict[str, str]:
+    """What `--env NAME` and `--env NAME=VALUE` ask for."""
+    passed = {}
+    for text in given:
+        name, equals, value = text.partition("=")
+        # Windows takes a name in any case, and os.environ has them in capitals:
+        # the same variable must not reach the job twice.
+        name = name.upper() if sys.platform == "win32" else name
+        if not name:
+            raise SystemExit(f"gpuq add: --env takes NAME or NAME=VALUE, not {text!r}")
+        if not equals:
+            value = os.environ.get(name)
+            if value is None:
+                raise SystemExit(f"gpuq add: --env {name}: it is not set in this shell")
+        passed[name] = value
+    return passed
 
 
 def cmd_add(args: argparse.Namespace, store: Store) -> int:
@@ -71,6 +89,7 @@ def cmd_add(args: argparse.Namespace, store: Store) -> int:
     except ValueError as error:
         raise SystemExit(f"gpuq add: {error}")
     after = _find(store, args.after).id if args.after else None
+    passed_env = _passed_env(args.env or [])
     label = args.label or " ".join(command)[:80]
     estimate_runs = None
     if args.estimate:
@@ -91,7 +110,7 @@ def cmd_add(args: argparse.Namespace, store: Store) -> int:
         skip_platform_wait=args.now,
         estimate_seconds=estimate_seconds,
         estimate_runs=estimate_runs,
-        environment=shell_environment(),
+        environment={**shell_environment(), **passed_env},
         order=queue_order(store.home),
     )
     # The id alone on stdout, for scripts that keep it; the rest is for people.
@@ -176,6 +195,8 @@ def cmd_show(args: argparse.Namespace, store: Store) -> int:
         "command": " ".join(job.command),
         "cwd": job.cwd,
         "python env": (job.environment or {}).get("VIRTUAL_ENV") or (job.environment or {}).get("CONDA_PREFIX"),
+        # Names only: a value can be a secret.
+        "env": ", ".join(job.passed_env) or None,
         "added": _local(job.added_at),
         "started": _local(job.started_at),
         "ended": _local(job.ended_at),
@@ -392,8 +413,8 @@ def _task_xml(user: str, pythonw: str) -> str:
     # `schtasks /SC ONLOGON` means any user's logon, which needs an admin; a
     # trigger for this user alone does not. With no ExecutionTimeLimit Task
     # Scheduler would stop the daemon after 72 hours. RestartOnFailure brings
-    # back a daemon that exits with an error a minute later; jobs it left
-    # running are recorded as interrupted, never started twice.
+    # back a daemon that exits with an error a minute later; it takes over a
+    # job that still runs, and never starts one twice.
     user, pythonw = escape(user), escape(pythonw)
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -448,8 +469,9 @@ def _stop_hidden_daemon() -> None:
     """Kills the daemon when it is the hidden one the logon task starts.
 
     One started by hand in a console is left to be stopped there. A job the
-    daemon is running keeps going: its reservation is left to expire, so
-    whoever the arbiter would give the card to does not start beside it.
+    daemon is running keeps going, and the next daemon takes it over: its
+    reservation is left to expire, so whoever the arbiter would give the card
+    to does not start beside it.
     """
     status = read_status()
     if status is None:
@@ -574,6 +596,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="how long it should run, e.g. 20m or 1h30m; it gives start times, and with "
                           "`gpuq order shortest` shorter jobs go ahead. Without it: the median of the "
                           "latest runs with this label or command, if any")
+    add.add_argument("--env", action="append", metavar="NAME[=VALUE]",
+                     help="pass this shell's variable NAME to the job, or give it a value; repeat it for more. "
+                          "gpuq shows the name, never the value. Without it a job gets PATH and the venv or "
+                          "conda environment from this shell, and nothing else")
     add.add_argument("--cwd", default=os.getcwd(), help="where the command runs (default: here)")
     add.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command")
     add.set_defaults(handler=cmd_add)

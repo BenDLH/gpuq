@@ -82,6 +82,19 @@ class Scheduler:
         # store has that written down.
         self.failed_start: tuple[str, str] | None = None
 
+    def adopt(self, job: Job, process: Process) -> None:
+        """Takes over a job an earlier daemon started and that still runs.
+
+        From here on it is like one this daemon started: nothing starts
+        beside it, it can be stopped, and its end is recorded as its own.
+        """
+        job.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.running = Running(job=job, process=process, log_file=open(job.log_path, "ab"), recorded=True)
+        # The earlier daemon's reservation expires without its heartbeat.
+        self.hold = self.arbiter.hold(job.label)
+        self.hold.open()
+        self.granted = False
+
     # -- one step ---------------------------------------------------------
 
     def tick(self) -> None:
@@ -98,6 +111,10 @@ class Scheduler:
         self._renew_lost_hold()
 
         if self.running is not None:
+            # Held already, unless the job was taken over and a gpu_run
+            # command got in while no daemon ran.
+            if self.card_lock is not None:
+                self.card_lock.acquire()
             if not self.running.recorded:
                 self._record_running()
             code = self.running.process.poll()

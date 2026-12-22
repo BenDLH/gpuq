@@ -25,6 +25,12 @@ FINISHED = (SUCCEEDED, FAILED, CANCELLED, INTERRUPTED)
 WAITING = (QUEUED, PAUSED)
 PAUSED_REASON = "paused until resumed"
 
+# What decides which Python and which tools a bare name such as `python` means:
+# a job keeps these from the shell it was added in, so that an activated venv
+# or conda environment still counts. Anything else it keeps only when asked
+# with `gpuq add --env`, as a shell's environment can hold secrets.
+SHELL_ENV = ("PATH", "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV")
+
 # Which waiting job goes first. ADDED: the one added first. SHORTEST: the one
 # with the shortest estimate, so a quick job need not wait behind a long one.
 # Either way `gpuq move` can change the order by hand afterwards.
@@ -121,8 +127,9 @@ class Job:
     estimate_runs: int | None = None
     # A running job someone asked the daemon to stop, and why.
     stop_reason: str | None = None
-    # What it kept of the shell it was added in (gpuq.process.shell_environment).
-    environment: dict[str, str] | None = None
+    # What it kept of the shell it was added in (gpuq.process.shell_environment),
+    # and what `gpuq add --env` passed. Those values are gone once it has ended.
+    environment: dict[str, str | None] | None = None
 
     @property
     def short_id(self) -> str:
@@ -135,6 +142,11 @@ class Job:
     @property
     def waiting(self) -> bool:
         return self.state in WAITING
+
+    @property
+    def passed_env(self) -> list[str]:
+        """The names of the variables `gpuq add --env` passed. Their values are never shown."""
+        return [name for name in self.environment or {} if name not in SHELL_ENV]
 
 
 def _job(row: sqlite3.Row) -> Job:
@@ -163,6 +175,18 @@ def _job(row: sqlite3.Row) -> Job:
     )
 
 
+def _forget_passed_env(db: sqlite3.Connection, job_id: str) -> None:
+    """Drops the values `gpuq add --env` passed, which can be secrets, once the
+    job has ended and needs them no more. Their names stay, for `gpuq show`."""
+    row = db.execute("select environment from jobs where id = ?", (job_id,)).fetchone()
+    if row is None or not row["environment"]:
+        return
+    kept = json.loads(row["environment"])
+    cleared = {name: value if name in SHELL_ENV else None for name, value in kept.items()}
+    if cleared != kept:
+        db.execute("update jobs set environment = ? where id = ?", (json.dumps(cleared), job_id))
+
+
 class AmbiguousId(LookupError):
     pass
 
@@ -189,6 +213,9 @@ class Store:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
+        # What is dropped is overwritten in the file, not only unlinked: it can
+        # be a value `gpuq add --env` passed.
+        db.execute("pragma secure_delete = on")
         try:
             with db:
                 yield db
@@ -401,6 +428,7 @@ class Store:
                 "update jobs set state = ?, exit_code = ?, reason = ?, ended_at = ? where id = ?",
                 (state, exit_code, reason, _iso(utc_now()), job_id),
             )
+            _forget_passed_env(db, job_id)
 
     def cancel(self, job_id: str, reason: str = "cancelled") -> bool:
         """Only a job that has not started; False otherwise."""
@@ -410,6 +438,8 @@ class Store:
                 " where id = ? and state in ('queued', 'paused')",
                 (reason, _iso(utc_now()), job_id),
             )
+            if cursor.rowcount == 1:
+                _forget_passed_env(db, job_id)
             return cursor.rowcount == 1
 
     def request_stop(self, job_id: str, reason: str) -> bool:

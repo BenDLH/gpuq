@@ -19,6 +19,7 @@ from gpuq.devices import Devices
 from gpuq.files import FileLock
 from gpuq.scheduler import CARD_LOCK_FILENAME
 from gpuq.store import PAUSED_REASON, SUCCEEDED, Store
+from gpuq.ui import job_json
 
 # A job that writes in the console's code page: 0xb7 is "·" in cp1252 and
 # not valid UTF-8, so decoding it as UTF-8 yields U+FFFD, which cp1252 cannot encode.
@@ -492,6 +493,26 @@ class ListAndAddTests(QueueCase):
         self.assertIn("PATH", job.environment)
         self.assertNotIn("SECRET_KEY", job.environment)
         self.assertIn("python env: C:\\work\\.venv", self.run_cli("show", job.short_id)[1])
+
+
+    def test_env_passes_a_variable_and_shows_only_its_name(self):
+        with mock.patch.dict(os.environ, {"API_KEY": "hush"}):
+            code, printed, said = self.run_cli(
+                "add", "--env", "api_key", "--env", "MODE=a=b", "--", sys.executable, "-c", "pass")
+        self.assertEqual(code, 0)
+        job = self.store.get(printed.strip())
+        self.assertEqual((job.environment["API_KEY"], job.environment["MODE"]), ("hush", "a=b"))
+        self.assertIn("PATH", job.environment)
+        shown = self.run_cli("show", job.short_id)[1]
+        self.assertIn("API_KEY, MODE", shown)
+        for text in (said, shown, self.run_cli("list")[1], json.dumps(job_json(job))):
+            self.assertNotIn("hush", text)
+
+    def test_env_refuses_a_variable_the_shell_does_not_have(self):
+        code, _, said = self.run_cli("add", "--env", "NOT_SET_ANYWHERE", "--", sys.executable)
+        self.assertEqual(code, 1)
+        self.assertIn("NOT_SET_ANYWHERE: it is not set in this shell", said)
+        self.assertEqual(self.store.jobs(), [])
 
 
 class GpuRunTests(unittest.TestCase):

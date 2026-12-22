@@ -1,12 +1,15 @@
-"""Starting a job's command on Windows, and stopping it again."""
+"""Starting a job's command on Windows, finding it again, and stopping it."""
 
 import logging
 import os
 import shutil
 import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
 from typing import IO, Callable
 
 from gpuq.arbiters import RESERVATION_ENV
+from gpuq.store import SHELL_ENV
 
 # Set in every job's environment, so a script can label what it starts.
 JOB_ENV = "GPUQ_JOB_ID"
@@ -15,12 +18,10 @@ JOB_LABEL = "gpuq.job"
 # taskkill's exit code for a process that is already gone.
 TASKKILL_NOT_FOUND = 128
 KILL_TIMEOUT_SECONDS = 30
-
-# What decides which Python and which tools a bare name such as `python` means:
-# a job keeps these from the shell it was added in, so that an activated venv
-# or conda environment still counts. Nothing else is kept, as a shell's
-# environment can hold secrets.
-SHELL_ENV = ("PATH", "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV")
+# How long after a job was claimed its process can have been made, for it to be
+# that job's; and how long before, as the clock can be set back in between.
+START_WINDOW = timedelta(seconds=60)
+CLOCK_SLACK = timedelta(seconds=5)
 
 log = logging.getLogger("gpuq")
 
@@ -99,6 +100,65 @@ def kill_job(job_id: str, pid: int, *, run: Callable[[list[str]], subprocess.Com
         raise RuntimeError(f"taskkill: {(result.stderr or result.stdout).strip()}")
 
 
+class Survivor:
+    """A job's process that outlived the daemon which started it.
+
+    It is read through a handle, which still gives the exit code after the
+    process has ended, and keeps Windows from giving its pid to another one.
+    """
+
+    def __init__(self, pid: int, handle: int, kernel32):
+        self.pid = pid
+        self._handle = handle
+        self._kernel32 = kernel32
+        self._code: int | None = None
+
+    def poll(self) -> int | None:
+        if self._code is None and self._kernel32.WaitForSingleObject(self._handle, 0) == 0:
+            from ctypes import byref, wintypes
+            code = wintypes.DWORD()
+            if self._kernel32.GetExitCodeProcess(self._handle, byref(code)):
+                self._code = code.value
+        return self._code
+
+    def kill(self) -> None:
+        _hidden_run(["taskkill", "/PID", str(self.pid), "/F"])
+
+
+def find_survivor(pid: int, started_at: datetime) -> Survivor | None:
+    """The process of a job that started at started_at; None when it is gone.
+
+    Windows gives a pid out again, after a reboot above all, so a process made
+    at another time than the job's is not the job's.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    synchronize, process_query_limited_information = 0x00100000, 0x1000
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.GetProcessTimes.argtypes = (wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4)
+
+    handle = kernel32.OpenProcess(synchronize | process_query_limited_information, False, pid)
+    if not handle:
+        return None
+    made, *others = (wintypes.FILETIME() for _ in range(4))
+    if kernel32.GetProcessTimes(handle, ctypes.byref(made), *(ctypes.byref(other) for other in others)):
+        # In 100 ns steps since 1601.
+        steps = (made.dwHighDateTime << 32) + made.dwLowDateTime
+        made_at = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=steps // 10)
+        if started_at - CLOCK_SLACK <= made_at <= started_at + START_WINDOW:
+            return Survivor(pid, handle, kernel32)
+    kernel32.CloseHandle(handle)
+    return None
+
+
 def spawn(
     command: list[str],
     *,
@@ -111,7 +171,8 @@ def spawn(
 ) -> subprocess.Popen:
     """Starts the command with the reservation's id in its environment.
 
-    environment: what the job kept from the shell it was added in (`shell_environment`).
+    environment: what the job kept from the shell it was added in (`shell_environment`),
+    and what `gpuq add --env` passed.
     hidden: for the daemon, which has no console. The command gets no console
     window of its own and no stdin, and a Ctrl+C meant for whoever started
     the daemon does not reach it.

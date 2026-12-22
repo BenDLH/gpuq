@@ -4,11 +4,13 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 from gpuq.daemon import pid_alive
-from gpuq.process import JOB_ENV, kill_job, labelled_for_job, resolve_executable, spawn
+from gpuq.process import JOB_ENV, find_survivor, kill_job, labelled_for_job, resolve_executable, spawn
+from gpuq.store import utc_now
 
 
 class SpawnTests(unittest.TestCase):
@@ -51,6 +53,26 @@ class SpawnTests(unittest.TestCase):
                                 reservation_id="res-1", job_id="abc123", cwd=folder, log=log, hidden=True)
                 self.assertEqual(process.wait(timeout=30), 0)
             self.assertIn(b"abc123", log_path.read_bytes())
+
+
+@unittest.skipUnless(sys.platform == "win32", "only Windows is supported")
+class SurvivorTests(unittest.TestCase):
+    def setUp(self):
+        self.started_at = utc_now()
+        self.process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read(1); sys.exit(7)"], stdin=subprocess.PIPE)
+        self.addCleanup(self.process.wait)
+        self.addCleanup(self.process.stdin.close)
+
+    def test_a_process_someone_else_started_gives_its_exit_code(self):
+        survivor = find_survivor(self.process.pid, self.started_at)
+        self.assertIsNone(survivor.poll())
+        self.process.communicate(b"\n", timeout=30)
+        self.assertEqual((survivor.poll(), survivor.poll()), (7, 7))
+
+    def test_a_pid_that_went_to_another_process_is_not_the_jobs(self):
+        self.assertIsNone(find_survivor(self.process.pid, self.started_at - timedelta(hours=1)))
+        self.assertIsNone(find_survivor(self.process.pid, self.started_at + timedelta(hours=1)))
+        self.assertIsNone(find_survivor(999_999, self.started_at))
 
 
 def completed(code=0, stdout=""):

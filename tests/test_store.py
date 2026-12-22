@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -31,8 +33,8 @@ class StoreTests(unittest.TestCase):
     def tearDown(self):
         self.folder.cleanup()
 
-    def add(self, label="job"):
-        return self.store.add(label=label, command=["python", "-c", "pass"], cwd=self.folder.name)
+    def add(self, label="job", **fields):
+        return self.store.add(label=label, command=["python", "-c", "pass"], cwd=self.folder.name, **fields)
 
     def start(self, job, pid=1):
         self.assertTrue(self.store.claim(job.id))
@@ -399,17 +401,40 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([job.label for job in self.store.history()], ["newer", "older"])
 
     def test_recovery_marks_running_jobs_interrupted(self):
-        mine, gone, starting = self.add("still running"), self.add("gone"), self.add("starting")
-        self.start(mine, pid=os.getpid())
+        gone, starting = self.add("gone"), self.add("starting")
         self.start(gone, pid=999_999)
         self.store.claim(starting.id)
-        recover(self.store)
+        self.assertIsNone(recover(self.store))
 
-        self.assertEqual(self.store.get(mine.id).state, "interrupted")
-        self.assertIn(f"pid {os.getpid()}", self.store.get(mine.id).reason)
-        self.assertNotIn("pid", self.store.get(gone.id).reason)
+        self.assertEqual(self.store.get(gone.id).state, "interrupted")
+        self.assertIn("ended before the next one started", self.store.get(gone.id).reason)
         self.assertEqual(self.store.get(starting.id).state, "interrupted")
         self.assertIn("may or may not have run", self.store.get(starting.id).reason)
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows is supported")
+    def test_recovery_hands_over_a_job_that_still_runs(self):
+        job = self.add("still running")
+        self.store.claim(job.id)
+        process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.stdin.close)
+        self.store.set_pid(job.id, process.pid)
+        with self.assertLogs("gpuq", level="INFO"):
+            found, survivor = recover(self.store)
+        self.assertEqual((found.id, survivor.pid), (job.id, process.pid))
+        self.assertEqual(self.store.get(job.id).state, "running")
+
+    def test_a_passed_variable_is_forgotten_once_the_job_ends(self):
+        environment = {"PATH": "C:\\tools", "API_KEY": "hush-hush-hush"}
+        ran, dropped = self.add("ran", environment=environment), self.add("dropped", environment=environment)
+        self.start(ran)
+        self.assertEqual(self.store.get(ran.id).environment, environment)
+        self.store.finish(ran.id, "succeeded", exit_code=0)
+        self.assertTrue(self.store.cancel(dropped.id))
+        for job in (self.store.get(ran.id), self.store.get(dropped.id)):
+            self.assertEqual(job.environment, {"PATH": "C:\\tools", "API_KEY": None})
+            self.assertEqual(job.passed_env, ["API_KEY"])
+        self.assertNotIn(b"hush-hush-hush", self.store.path.read_bytes())
 
     def test_pid_alive(self):
         self.assertTrue(pid_alive(os.getpid()))

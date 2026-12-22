@@ -29,8 +29,6 @@ gpuq add --label "eval sweep" --estimate 20m -- python eval.py --sweep
   when it can start, and wait for the result.
 
 It is plain Python with no dependencies, and everything stays on your machine.
-Job queues such as pueue or task-spooler know nothing about the GPU, and Slurm
-is far more than one PC needs.
 
 I built gpuq for my own PC and use it every day. If something breaks for you,
 [open an issue](https://github.com/BenDLH/gpuq/issues); I fix bugs in the
@@ -87,8 +85,8 @@ ID        STATE        STARTS WHEN               LABEL                          
   schedule jobs onto different cards or run them side by side, and it
   doesn't set `CUDA_VISIBLE_DEVICES`, so a job sees every card unless its
   command limits that itself. To keep gpuq's work on one card, set
-  `CUDA_VISIBLE_DEVICES` in the job's command, or in the daemon's
-  environment for every job. Queues for several cards are not planned.
+  it per job with `--env CUDA_VISIBLE_DEVICES=0`, or for your Windows user
+  for every job. Queues for several cards are not planned.
 - **One machine, one user.** The queue lives in your home folder, and the
   daemon runs as you. Jobs from other users, or other machines, are out of
   scope. The page can still be opened from other devices
@@ -116,12 +114,13 @@ only.
 > removes the task and kills that hidden process, along with its status and
 > lock files and any reservation it held between jobs. A `gpuq serve` you
 > started yourself in a console is left for you to stop with Ctrl+C. A job
-> the daemon started keeps running either way, and its reservation expires
-> within a minute. The queue and logs in `%USERPROFILE%\.gpuq` stay.
+> the daemon started keeps running either way, and the next daemon takes it
+> over. The queue and logs in `%USERPROFILE%\.gpuq` stay.
 
 The task runs the Python that `gpuq install` ran from. After `pipx upgrade
 gpuq-cli`, restart the daemon (`gpuq uninstall`, then `gpuq install`) so it
-runs the new code; before `pipx uninstall gpuq-cli`, run `gpuq uninstall`, or
+runs the new code. A job that is running at that moment carries on, and
+nothing starts beside it. Before `pipx uninstall gpuq-cli`, run `gpuq uninstall`, or
 the task is left pointing at a Python that is gone.
 
 Everything gpuq keeps (the queue, job logs, the daemon's own log) is in
@@ -330,6 +329,8 @@ a job with no estimate goes to the back.
   earliest start on stderr. Pass those on to the user.
 - `gpuq wait <id>` blocks until the job ends and exits with its exit code;
   `gpuq log <id>` shows its output.
+- A job doesn't see variables you set in the shell. Pass each one it needs with
+  `--env NAME`, before the `--`. Never put a key or token in the command.
 ```
 
 A few things help agents along:
@@ -344,8 +345,8 @@ A few things help agents along:
   from the job's own failures.
 - **Jobs don't run in the agent's shell.** A job runs in the folder it was
   added from, with the venv or conda environment that was active there, but it
-  gets none of the shell's other variables (see [Running jobs](#running-jobs)).
-  Give it anything else it needs on the command line.
+  gets none of the shell's other variables unless they are passed with `--env`
+  (see [Running jobs](#running-jobs)).
 - **Sandboxed agents see the same queue.** gpuq keeps its queue outside
   `%APPDATA%`, so agents running inside a packaged desktop app write to the
   queue the daemon reads (see [Where the queue lives](#where-the-queue-lives)).
@@ -354,7 +355,7 @@ A few things help agents along:
 
 | | |
 | --- | --- |
-| `gpuq add [--label] [--when …] [--after id] [--now] [--estimate 20m] [--cwd dir] -- command…` | Queues a job, and prints its id. |
+| `gpuq add [--label] [--when …] [--after id] [--now] [--estimate 20m] [--env NAME] [--cwd dir] -- command…` | Queues a job, and prints its id. |
 | `gpuq list [--all]` | Queued, paused and running jobs, each with its condition, estimate, why it is waiting and its earliest start. `--all` adds finished jobs. |
 | `gpuq estimate <id> <duration>` | Gives a job that has not ended an estimate. With order `shortest`, one that has not started takes its place again by it. |
 | `gpuq order [added\|shortest]` | Says which waiting job goes first, or switches it ([above](#queue-order-and-estimates)). |
@@ -502,19 +503,31 @@ starts a comment). It is read on every request, so a change needs no restart.
 - **Python environments.** A job uses the venv or conda environment that was
   active in the shell you added it from, so `python` means the same as it did
   there. `gpuq show <id>` says which.
-- **Everything else in the environment** comes from the daemon, which Task
-  Scheduler starts. Of your shell's variables a job keeps only `PATH`,
-  `VIRTUAL_ENV`, `CONDA_PREFIX` and `CONDA_DEFAULT_ENV`, because gpuq writes them
-  to its queue file and others may hold secrets. Set anything else in the
-  job's command, or for your Windows user.
+- **Your shell's other variables** don't reach the job unless you pass them, as
+  they may hold secrets. The rest of its environment is the daemon's: your
+  Windows user's variables, as they were when it started. So a job doesn't see
+  an `HF_HOME` or `WANDB_API_KEY` you set only in the shell. Pass each with
+  `--env`, before the `--`:
+
+  ```
+  gpuq add --env WANDB_API_KEY --env CUDA_LAUNCH_BLOCKING=1 -- python train.py
+  ```
+
+  `gpuq show` lists the names, and nothing in gpuq shows the values. They stand
+  unencrypted in the queue file in your user folder until the job ends, and are
+  then erased. Don't put a key in the command itself: commands are kept, logged
+  and shown on the page. The same goes for `--env NAME=VALUE` in a terminal that
+  keeps its history.
 - **Bash scripts.** For a bash script, use Git's launcher `C:\Program Files\Git\bin\bash.exe`,
   which puts Git's tools on `PATH` itself. `Git\usr\bin\bash.exe` run
   directly finds no `date`, `rm` or `cat`, unless it runs as a login shell
   (`-l`).
-- **If the daemon stops,** a running job keeps going. On restart, the daemon
-  marks that job `interrupted` and does not start it again. With
-  `image-studio`, its reservation expires 60 s later, and from then on the
-  companion treats any container it left running as another program.
+- **If the daemon stops,** a running job keeps going. The next daemon takes it
+  over: nothing starts beside it, and its end and exit code are recorded as
+  usual. Only a job that ended while no daemon ran is marked `interrupted`,
+  as nobody saw how it ended. It is not started again. With `image-studio`, the
+  old reservation expires 60 s after the daemon stopped, and the companion
+  treats a container started under it as another program.
 
 ## Stopping a running job
 
